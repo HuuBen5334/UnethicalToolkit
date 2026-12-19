@@ -349,7 +349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             doc = await run_in_threadpool(ws.commit, doc_id, tmp)
             return await run_in_threadpool(doc.to_json)
         finally:
-            tmp.unlink(missing_ok=True)
+            _remove(tmp)
 
     @app.post("/api/docs/{doc_id}/op")
     def op(doc_id: str, body: OpIn):

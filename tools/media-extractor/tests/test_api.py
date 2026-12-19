@@ -2,7 +2,7 @@ import os
 import shutil
 import sys
 
-from conftest import _TMP, BASE_URL, HDR, PORT, hw_family, run, submit
+from conftest import _TMP, BASE_URL, HDR, PORT, hw_family, hw_prores, run, submit
 
 
 # ---------------------------------------------------------------- health / presets
@@ -30,7 +30,7 @@ def test_presets(client):
     hw = {p["id"] for p in ps if p["hardware"]}
     fam = hw_family()
     want = set() if fam is None else {"mp4-h264", "mp4-hevc"}
-    if fam == "videotoolbox":
+    if hw_prores():
         want.add("mov-prores")
     assert hw == want
 

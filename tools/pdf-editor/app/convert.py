@@ -2,6 +2,7 @@
 encryption, extract, merge, split, images→PDF, export, search."""
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import re
@@ -73,7 +74,17 @@ def prepare_open(src: str, ddir: str, password: str | None, name: str) -> dict:
 
 
 def info_of(path: str) -> dict:
-    with pymupdf.open(path) as doc:
+    failure = None
+    try:
+        doc = pymupdf.open(path)
+    except Exception as e:  # noqa: BLE001
+        failure = (type(e), str(e))
+    if failure:
+        # Windows: the half-opened document (kept alive by the traceback) holds the file
+        # open, so the server could not delete it. Drop it before raising a fresh error.
+        gc.collect()
+        raise failure[0](failure[1])
+    with doc:
         return doc_info(doc)
 
 

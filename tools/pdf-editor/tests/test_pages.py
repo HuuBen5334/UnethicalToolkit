@@ -96,7 +96,7 @@ def test_split(client, tmp_path):
     assert [page_texts(f) for f in r["files"]] == [["Page 1", "Page 2"], ["Page 5"], ["Page 6", "Page 7"]]
     assert r["files"][0].endswith("S - part 1 (2).pdf")             # never overwrites
     r = client.post(f"/api/docs/{d['id']}/split", json={"mode": "bookmarks", "value": 1, "out_dir": str(out)}).json()
-    names = [f.split("/")[-1] for f in r["files"]]
+    names = [os.path.basename(f) for f in r["files"]]
     assert names == ["S - Intro.pdf", "S - Part- One.pdf", "S - End.pdf"]
     assert [len(page_texts(f)) for f in r["files"]] == [2, 3, 2]
     with pymupdf.open(r["files"][1]) as x:
