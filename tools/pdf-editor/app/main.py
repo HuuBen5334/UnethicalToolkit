@@ -5,6 +5,7 @@ The contract with the front end and Workbench is API.md.
 """
 from __future__ import annotations
 
+import gc
 import importlib.metadata
 import importlib.util
 import logging
@@ -44,6 +45,19 @@ mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("text/plain", ".ftl")
 
 NO_STORE = {"Cache-Control": "no-store"}
+def _remove(path: Path) -> None:
+    """Delete a temp file. On Windows a failed PyMuPDF open can hold the file until
+    its objects are collected, so collect and retry once; never fail the request."""
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError:
+        gc.collect()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 RAW_PATHS = re.compile(r"^/api/docs/(upload|[^/]+/commit)$")
 PLACEHOLDER = """<!doctype html><meta charset="utf-8"><title>PDF Editor</title>
 <body style="font:14px -apple-system,sans-serif;padding:2em">PDF Editor backend is running.
@@ -259,7 +273,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             doc = await run_in_threadpool(ws.open_upload, tmp, name, password)
             return await run_in_threadpool(doc.to_json)
         finally:
-            tmp.unlink(missing_ok=True)
+            _remove(tmp)
 
     @app.get("/api/docs")
     def list_docs():

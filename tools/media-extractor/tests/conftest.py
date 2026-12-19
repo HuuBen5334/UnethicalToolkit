@@ -60,6 +60,11 @@ FFMPEG = ffbin.ffmpeg()
 FFPROBE = ffbin.ffprobe()
 
 
+def hw_prores():
+    from server.mediaconv.media import hw_prores as f
+    return f()
+
+
 def hw_family():
     from server.mediaconv.media import hw_family as f
     return f()

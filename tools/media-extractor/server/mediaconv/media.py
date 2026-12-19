@@ -81,13 +81,13 @@ HW_FAMILIES = {"darwin": ("videotoolbox",), "win32": ("nvenc", "qsv", "amf")}
 
 
 @functools.cache
-def _test_encode(ffmpeg: str, encoder: str) -> bool:
+def _test_encode(ffmpeg: str, encoder: str, pix_fmt: str = "nv12") -> bool:
     """A tiny encode: listed encoders can still fail (no GPU, old driver)."""
     try:
         r = subprocess.run(
             [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
              "-f", "lavfi", "-i", "color=c=black:s=320x240:r=30:d=0.2",
-             "-frames:v", "5", "-pix_fmt", "nv12", "-c:v", encoder, "-f", "null", "-"],
+             "-frames:v", "5", "-pix_fmt", pix_fmt, "-c:v", encoder, "-f", "null", "-"],
             capture_output=True, timeout=30, **osutil.run_kwargs(),
         )
         return r.returncode == 0
@@ -120,8 +120,17 @@ def hardware() -> bool:
     return hw_family() is not None
 
 
+@functools.cache
+def _prores_works(ffmpeg: str) -> bool:
+    # Listed is not enough: VMs without a media engine (CI) list it but cannot encode.
+    return _test_encode(ffmpeg, "prores_videotoolbox", "p210le")
+
+
 def hw_prores() -> bool:
-    return hw_family() == "videotoolbox" and "prores_videotoolbox" in encoders()
+    if hw_family() != "videotoolbox" or "prores_videotoolbox" not in encoders():
+        return False
+    f = _ffmpeg_or_none()
+    return bool(f) and _prores_works(f)
 
 
 def aac_encoder() -> str:

@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from conftest import duration, ffprobe, hw_family, run, streams
+from conftest import duration, ffprobe, hw_family, hw_prores, run, streams
 
 VIDEO_CASES = [
     # preset, encoder, video codec, audio codec, ext
@@ -21,7 +21,7 @@ VIDEO_CASES = [
 def test_video_presets(client, media, outdir, preset, encoder, vcodec, acodec, ext):
     if encoder == "hardware":
         fam = hw_family()
-        if fam is None or (preset == "mov-prores" and fam != "videotoolbox"):
+        if fam is None or (preset == "mov-prores" and not hw_prores()):
             pytest.skip("no hardware encoder for this preset on this machine")
     opts = {"preset": preset}
     if encoder:

@@ -1,4 +1,5 @@
 """Page ops, extract, split, merge, images -> PDF, export."""
+import os
 import zipfile
 
 import pymupdf
@@ -89,7 +90,7 @@ def test_split(client, tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     r = client.post(f"/api/docs/{d['id']}/split", json={"mode": "every", "value": 3, "out_dir": str(out)}).json()
-    assert [p.split("/")[-1] for p in r["files"]] == ["S - part 1.pdf", "S - part 2.pdf", "S - part 3.pdf"]
+    assert [os.path.basename(p) for p in r["files"]] == ["S - part 1.pdf", "S - part 2.pdf", "S - part 3.pdf"]
     assert [len(page_texts(f)) for f in r["files"]] == [3, 3, 1]
     r = client.post(f"/api/docs/{d['id']}/split", json={"mode": "ranges", "value": "1-2,5,6-7", "out_dir": str(out)}).json()
     assert [page_texts(f) for f in r["files"]] == [["Page 1", "Page 2"], ["Page 5"], ["Page 6", "Page 7"]]
