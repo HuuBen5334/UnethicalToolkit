@@ -1,0 +1,7 @@
+# Top-level runtime dependencies; requirements.txt has the pinned, resolved set.
+fastapi
+uvicorn
+httpx
+numpy
+pypdf
+python-docx

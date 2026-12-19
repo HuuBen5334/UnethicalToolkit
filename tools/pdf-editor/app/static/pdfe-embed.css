@@ -1,0 +1,24 @@
+/* Loaded into the pdf.js viewer iframe by pdfe-embed.js. Opening, saving and printing belong to the parent app. */
+#printButton, #downloadButton, #secondaryOpenFile, #secondaryPrint, #secondaryDownload,
+#viewBookmark, #viewBookmarkSeparator, #viewsManagerAddFileButton { display: none !important; }
+
+/* Overlay layer the parent draws into each rendered .page (edit text, redact, crop, place rect). */
+.pdfe-layer { position: absolute; inset: 0; z-index: 100; pointer-events: none; }
+body.pdfe-mode .pdfe-layer { pointer-events: auto; cursor: crosshair; }
+body.pdfe-mode-edittext .pdfe-layer { cursor: default; }
+body.pdfe-mode .textLayer, body.pdfe-mode .annotationEditorLayer { pointer-events: none !important; }
+
+.pdfe-box { position: absolute; box-sizing: border-box; pointer-events: none; }
+.pdfe-box.draft { border: 1.5px dashed #0a64d8; background: rgba(10, 100, 216, 0.10); }
+.pdfe-box.redact { border: 2px solid #e0201a; background: rgba(224, 32, 26, 0.18); pointer-events: auto; }
+.pdfe-box.redact.preview { border-style: dashed; background: rgba(224, 32, 26, 0.12); pointer-events: none; }
+.pdfe-box.crop { border: 2px dashed #0a64d8; background: rgba(10, 100, 216, 0.08); outline: 9999px solid rgba(0, 0, 0, 0.25); clip-path: inset(-9999px); }
+.pdfe-box.place { border: 2px dashed #0a64d8; background: rgba(10, 100, 216, 0.08); }
+.pdfe-box .pdfe-x { position: absolute; top: -9px; right: -9px; width: 16px; height: 16px; border-radius: 50%; border: 0; background: #e0201a; color: #fff;
+  font: 700 11px/16px -apple-system, sans-serif; text-align: center; padding: 0; cursor: pointer; pointer-events: auto; }
+
+.pdfe-line { position: absolute; box-sizing: border-box; cursor: text; border-radius: 1px; }
+.pdfe-line:hover { outline: 1px solid #0a64d8; background: rgba(10, 100, 216, 0.08); }
+.pdfe-line.busy { outline: 1px dashed #0a64d8; background: rgba(10, 100, 216, 0.12); }
+.pdfe-edit { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; border: 1px solid #0a64d8; outline: 2px solid rgba(10, 100, 216, 0.35);
+  background: #fff; color: #000; z-index: 2; white-space: pre; line-height: 1; min-width: 40px; }

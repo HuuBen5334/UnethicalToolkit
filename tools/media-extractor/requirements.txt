@@ -1,0 +1,79 @@
+# Pinned for Python 3.12 on macOS and Windows. Generated from requirements.in:
+#   uv pip compile --universal --python-version 3.12 --no-header requirements.in -o requirements.txt
+annotated-doc==0.0.7
+    # via fastapi
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via
+    #   fastapi
+    #   starlette
+brotli==1.2.1 ; implementation_name == 'cpython' and sys_platform != 'ios'
+    # via yt-dlp
+brotlicffi==1.2.1.0 ; implementation_name != 'cpython'
+    # via yt-dlp
+certifi==2026.11.20
+    # via
+    #   requests
+    #   yt-dlp
+cffi==2.1.1 ; implementation_name != 'cpython'
+    # via brotlicffi
+charset-normalizer==3.5.3
+    # via requests
+click==8.5.1
+    # via uvicorn
+deno==2.9.9
+    # via -r requirements.in
+fastapi==0.168.3
+    # via -r requirements.in
+h11==0.16.0
+    # via uvicorn
+idna==3.22
+    # via
+    #   anyio
+    #   requests
+mutagen==1.48.1
+    # via yt-dlp
+opentelemetry-api==1.46.2
+    # via fastapi
+pillow==13.0.0
+    # via -r requirements.in
+pycparser==3.12 ; implementation_name != 'PyPy' and implementation_name != 'cpython'
+    # via cffi
+pycryptodomex==3.24.2
+    # via yt-dlp
+pydantic==2.14.4
+    # via fastapi
+pydantic-core==2.50.5
+    # via pydantic
+python-multipart==0.0.37
+    # via -r requirements.in
+requests==2.34.2
+    # via yt-dlp
+starlette==1.11.0
+    # via fastapi
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   fastapi
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   fastapi
+    #   pydantic
+urllib3==2.8.1
+    # via
+    #   requests
+    #   yt-dlp
+uvicorn==0.58.0
+    # via -r requirements.in
+websockets==17.4
+    # via yt-dlp
+yt-dlp==2026.12.12
+    # via -r requirements.in
+yt-dlp-ejs==0.9.0
+    # via yt-dlp

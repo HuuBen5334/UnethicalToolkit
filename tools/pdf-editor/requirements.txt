@@ -1,0 +1,56 @@
+# PDF Editor runtime dependencies, pinned. Every package has wheels for Python 3.12 on
+# Windows x64 and macOS 14+ (Apple silicon and Intel); nothing is built from source.
+# Intel Macs get an older OCRmyPDF/pikepdf (the newer ones ship no Intel-Mac wheels);
+# that OCRmyPDF also needs Ghostscript for OCR. Top-level packages: requirements.in.
+# Regenerate per platform with:
+#   uv pip compile requirements.in --python-version 3.12 --only-binary :all: \
+#     --python-platform {aarch64-apple-darwin,x86_64-apple-darwin,x86_64-pc-windows-msvc}
+# (MACOSX_DEPLOYMENT_TARGET=14.0), then merge with the markers used below.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cryptography==51.0.1 ; sys_platform != "darwin" or platform_machine != "x86_64"
+cryptography==48.0.1 ; sys_platform == "darwin" and platform_machine == "x86_64"
+deprecated==3.0.1 ; sys_platform == "darwin" and platform_machine == "x86_64"
+deprecation==2.1.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+fastapi==0.168.3
+fire==0.7.1
+fonttools==4.69.1
+fpdf2==2.9.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+h11==0.16.0
+idna==3.22
+img2pdf==0.6.3
+lxml==6.2.1
+markdown-it-py==4.4.0
+mdurl==0.1.2
+numpy==2.5.5
+ocrmypdf==17.12.1 ; sys_platform != "darwin" or platform_machine != "x86_64"
+ocrmypdf==16.11.1 ; sys_platform == "darwin" and platform_machine == "x86_64"
+opencv-python-headless==5.0.0.93
+opentelemetry-api==1.46.2
+packaging==26.4
+pdf2docx==0.5.13
+pdfminer-six==20260107
+pi-heif==1.4.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+pikepdf==10.13.0.post1 ; sys_platform != "darwin" or platform_machine != "x86_64"
+pikepdf==9.11.0 ; sys_platform == "darwin" and platform_machine == "x86_64"
+pillow==13.0.0
+pluggy==1.7.0
+pycparser==3.12
+pydantic==2.14.4
+pydantic-core==2.50.5
+pygments==2.21.0
+pymupdf==1.28.2
+pypdfium2==5.15.2 ; sys_platform != "darwin" or platform_machine != "x86_64"
+python-docx==1.2.0
+rich==15.0.0
+starlette==1.11.0
+termcolor==3.4.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uharfbuzz==0.57.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
+uvicorn==0.58.0
+wrapt==2.5.2 ; sys_platform == "darwin" and platform_machine == "x86_64"

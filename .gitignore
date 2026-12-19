@@ -1,0 +1,48 @@
+# macOS
+.DS_Store
+._*
+
+# Secrets and local overrides: never commit
+.env
+.env.*
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.venv-*/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node / web builds (CI builds the page; note pdfjs/build/ is vendored and IS committed)
+node_modules/
+tools/*/web/dist/
+*.tsbuildinfo
+
+# macOS app build (shell/mac/build.sh)
+shell/mac/build/
+shell/mac/dist/
+
+# Windows app build
+shell/windows/bin/
+shell/windows/obj/
+shell/windows/stage/
+shell/windows/Output/
+shell/windows/.vs/
+*.user
+
+# Editors
+.vscode/
+.idea/
+*.swp

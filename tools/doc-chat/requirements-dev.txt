@@ -1,0 +1,7 @@
+# Tests: uv pip install -r requirements.txt -r requirements-dev.txt
+pytest==9.2.0
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+pygments==2.21.0
+colorama==0.4.6 ; sys_platform == "win32"

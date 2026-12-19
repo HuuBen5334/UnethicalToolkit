@@ -1,0 +1,102 @@
+# Workbench
+
+One desktop app for local utility tools, for **macOS** and **Windows**. Everything runs on
+your own computer.
+
+| Tool | What it does |
+|---|---|
+| **Media Extractor** | Download a video link as MP3 or MP4 (any quality the site offers). **Convert** tab: convert between formats, compress to a target size, trim, extract audio, make GIFs, batch-process whole folders. |
+| **PDF Editor** | Fast PDF viewer (pdf.js) with tabs, search, forms and annotations, plus editing: edit text in place, find & replace, true redaction, OCR, page organizer, merge/split, watermarks, page numbers, passwords, compression, export to Word/images/text. |
+| **Doc Chat** | Ask questions about your own documents and folders with a local AI model (via [Ollama](https://ollama.com)). Nothing is uploaded. |
+
+## Download
+
+| System | Download |
+|---|---|
+| **macOS** 14 or later (Apple Silicon and Intel) | [**Workbench-mac.zip**](https://github.com/HuuBen5334/UnethicalToolkit/releases/latest/download/Workbench-mac.zip) |
+| **Windows** 10 or 11 (64-bit) | [**Workbench-Setup.exe**](https://github.com/HuuBen5334/UnethicalToolkit/releases/latest/download/Workbench-Setup.exe) |
+
+All versions: [Releases](https://github.com/HuuBen5334/UnethicalToolkit/releases).
+
+## Install on macOS
+
+1. Open **Workbench-mac.zip** (it unzips to `Workbench.app`) and drag **Workbench.app** into
+   your **Applications** folder.
+2. Open it. Because the app isn't signed with a paid Apple Developer ID, macOS blocks it the
+   first time. Get past the warning in **one** of these ways:
+
+   **A. System Settings (no Terminal)**
+   1. Double-click Workbench. When macOS says it *"cannot be opened"* / *"Apple could not
+      verify…"*, click **Done** (or **OK**). Don't click Move to Trash.
+   2. Open **System Settings → Privacy & Security** and scroll down to **Security**.
+   3. Next to *"Workbench was blocked to protect your Mac"*, click **Open Anyway**, then enter
+      your password.
+   4. Open Workbench again and click **Open Anyway** in the dialog. macOS remembers this;
+      you only do it once.
+
+   **B. Terminal (also fixes *"Workbench is damaged and can't be opened"*)**
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Workbench.app
+   ```
+   Then open Workbench normally. This removes the "downloaded from the internet" flag that
+   triggers the warning. It doesn't change any system security setting.
+
+3. Optional: right-click a PDF, video or audio file → **Open With → Workbench**. Your default
+   apps (Preview, QuickTime, Music) stay the defaults.
+
+## Install on Windows
+
+1. Run **Workbench-Setup.exe**.
+2. If Windows shows *"Windows protected your PC"* (SmartScreen, because the installer isn't
+   code-signed), click **More info → Run anyway**.
+3. In the installer, choose your options:
+   - **Create a desktop shortcut** — tick to put Workbench on your desktop.
+   - **Add Workbench to "Open with"** for PDF and media files (your default apps don't change).
+4. No administrator rights are needed: Workbench installs for your user only. Uninstall it
+   from **Settings → Apps**.
+
+## First launch
+
+Each tool sets itself up the first time you open it (about a minute, needs internet): it
+downloads its own private copy of Python and its libraries into Workbench's data folder.
+Your own Python installation is never touched. After that, tools start in about a second.
+
+Extra components, only if you use the feature:
+
+| Feature | Needs | How |
+|---|---|---|
+| Media Extractor | FFmpeg, Deno | Downloaded automatically on first use |
+| Doc Chat | [Ollama](https://ollama.com/download) + a model (~8 GB) | Install Ollama yourself; Doc Chat downloads the model on first use |
+| PDF OCR (scanned PDFs) | Tesseract | Mac: `brew install tesseract` · Windows: [UB Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki) |
+| PDF compression (best results) | Ghostscript | Mac: `brew install ghostscript` · Windows: [ghostscript.com](https://ghostscript.com/releases/gsdnld.html) |
+
+## Keyboard shortcuts
+
+| macOS | Windows | Action |
+|---|---|---|
+| ⌘1 – ⌘9 | Ctrl+1 – Ctrl+9 | Switch tool |
+| ⌘R | Ctrl+R / F5 | Reload the tool (or start it) |
+| ⌘. | Ctrl+. | Stop the tool (frees memory) |
+| ⌘W | Ctrl+W | Close the current tab (e.g. a PDF), else the window |
+| ⇧⌘L | Ctrl+Shift+L | Show the tool's log |
+| ⇧⌘O | Ctrl+Shift+O | Open the tool in your browser |
+
+## Where things are stored
+
+| | macOS | Windows |
+|---|---|---|
+| App | `/Applications/Workbench.app` | `%LOCALAPPDATA%\Programs\Workbench` |
+| Data, Python, tool libraries | `~/Library/Application Support/Workbench` | `%LOCALAPPDATA%\Workbench` |
+| Logs | `~/Library/Logs/Workbench` | `%LOCALAPPDATA%\Workbench\logs` |
+
+## Building from source
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short: `shell/mac/build.sh` builds
+`Workbench-mac.zip` on a Mac; `shell/windows/build.ps1` builds `Workbench-Setup.exe` on
+Windows. Pushing a `v*` tag builds both on GitHub Actions and publishes a Release.
+
+## License
+
+[AGPL-3.0](LICENSE). Third-party components and their licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Use Media Extractor only for content you have the right to download.

@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Workbench for Windows: WinForms + Edge WebView2 on .NET Framework 4.8 (built into
+       Windows 10 1903+ and 11, so nothing else to install). Builds on any OS with
+       `dotnet build` thanks to the reference-assembly package. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>Workbench</RootNamespace>
+    <AssemblyName>Workbench</AssemblyName>
+    <ApplicationIcon>workbench.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
+    <Product>Workbench</Product>
+    <AssemblyTitle>Workbench</AssemblyTitle>
+    <Description>Local tools in one window</Description>
+    <Copyright>Licensed under the GNU AGPL v3.0</Copyright>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="bridge.js" LogicalName="Workbench.bridge.js" />
+    <EmbeddedResource Include="workbench.ico" LogicalName="Workbench.workbench.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- build.ps1's staging and output folders are not part of the app. -->
+    <Compile Remove="stage/**;Output/**" />
+    <None Remove="stage/**;Output/**" />
+  </ItemGroup>
+</Project>

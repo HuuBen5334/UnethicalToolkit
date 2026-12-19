@@ -1,0 +1,14 @@
+{
+  "id": "pdf-editor",
+  "name": "PDF Editor",
+  "symbol": "doc.richtext",
+  "order": 30,
+  "python": "3.12",
+  "requirements": "requirements.txt",
+  "run": ["{python}", "-m", "app.server"],
+  "env": { "PORT": "47653" },
+  "url": "http://127.0.0.1:47653/",
+  "health": "http://127.0.0.1:47653/api/health",
+  "opens": ["pdf"],
+  "fileDrops": true
+}

@@ -1,0 +1,48 @@
+{
+  "id": "media-extractor",
+  "name": "Media Extractor",
+  "symbol": "arrow.down.circle",
+  "order": 20,
+  "python": "3.12",
+  "requirements": "requirements.txt",
+  "run": [
+    "{python}",
+    "-m",
+    "server"
+  ],
+  "env": {
+    "PORT": "47652"
+  },
+  "url": "http://127.0.0.1:47652/",
+  "health": "http://127.0.0.1:47652/api/health",
+  "opens": [
+    "mp4",
+    "m4v",
+    "mov",
+    "mkv",
+    "webm",
+    "avi",
+    "wmv",
+    "flv",
+    "mpg",
+    "mpeg",
+    "ts",
+    "m2ts",
+    "mts",
+    "3gp",
+    "ogv",
+    "mp3",
+    "m4a",
+    "aac",
+    "wav",
+    "flac",
+    "aif",
+    "aiff",
+    "ogg",
+    "oga",
+    "opus",
+    "wma",
+    "caf"
+  ],
+  "fileDrops": true
+}

@@ -1,0 +1,9 @@
+# Top-level runtime dependencies; requirements.txt has the pinned, resolved set.
+fastapi
+uvicorn
+pymupdf==1.28.2      # 2.x pulls in pymupdf-layout/onnxruntime; this code targets 1.28
+pikepdf
+pillow
+fonttools
+ocrmypdf
+pdf2docx

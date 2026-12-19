@@ -1,0 +1,8 @@
+# Media Extractor (Python 3.12): direct dependencies. requirements.txt is compiled from this:
+#   uv pip compile --universal --python-version 3.12 --no-header requirements.in -o requirements.txt
+fastapi==0.168.3
+uvicorn==0.58.0
+python-multipart==0.0.37
+yt-dlp[default]==2026.12.12
+deno==2.9.9
+Pillow==13.0.0
