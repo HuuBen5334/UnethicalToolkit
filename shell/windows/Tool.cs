@@ -284,35 +284,97 @@ namespace Workbench
             }
             catch (Exception e) { return $"Can't prepare {EnvDir}: {e.Message}"; }
 
-            var steps = new List<List<string>> { new List<string> { uv, "venv", "--python", M.Python, EnvDir } };
+            // uv only downloads Python. It also adds a cpython-3.12-… junction to the newest
+            // 3.12.N folder, and some PCs refuse to follow junctions a normal user made
+            // (os error 448, "untrusted mount point"). So the venv is built from the real
+            // folder with Python's own venv module, and the junctions are removed.
+            RemovePythonLinks();
+            string err = RunStep(new List<string> { uv, "python", "install", "--no-bin", "--no-registry", M.Python },
+                                 "Downloading Python", env, token);
+            RemovePythonLinks();
+            string basePython = RealPython(M.Python);
+            if (basePython == null)
+                return err ?? $"Python {M.Python} was not found in {Paths.Pythons} after the download.";
+            if (err != null) AppendLog($"setup: continuing with {basePython}");
+
+            err = RunStep(new List<string> { basePython, "-m", "venv", "--without-pip", EnvDir },
+                          "Creating the Python environment", env, token);
+            if (err != null) return err;
             if (!string.IsNullOrEmpty(M.Requirements))
-                steps.Add(new List<string> { uv, "pip", "install", "--python", EnvDir, "-r",
-                                             Path.Combine(Dir, M.Requirements) });
-            foreach (var argv in steps)
             {
-                if (token.IsCancellationRequested) return "Cancelled.";
-                ChildProcess p;
-                try { p = ChildProcess.Start(argv, Dir, env, LogPath); }
-                catch (Exception e) { return e.Message; }
-                SetChild(p);
-                try
-                {
-                    while (!p.WaitForExit(200))
-                        if (token.IsCancellationRequested) return "Cancelled.";
-                    int code = p.ExitCode ?? -1;
-                    if (code != 0)
-                        return $"“uv {argv[1]}” failed (exit code {code}). Check your internet connection, then Retry.";
-                }
-                finally
-                {
-                    lock (this) if (child == p) child = null;
-                    p.Dispose();
-                }
+                err = RunStep(new List<string> { uv, "pip", "install", "--python", PythonExe, "-r",
+                                                 Path.Combine(Dir, M.Requirements) },
+                              "Installing packages", env, token);
+                if (err != null) return err;
             }
             try { File.WriteAllText(StampPath, stamp); }  // only on success
             catch (Exception e) { return $"Can't write {StampPath}: {e.Message}"; }
             AppendLog("setup: done");
             return null;
+        }
+
+        /// Runs one setup command to the end. null = success, else the error for the pane.
+        private string RunStep(List<string> argv, string what, Dictionary<string, string> env, CancellationToken token)
+        {
+            if (token.IsCancellationRequested) return "Cancelled.";
+            AppendLog($"setup: {what}");
+            ChildProcess p;
+            try { p = ChildProcess.Start(argv, Dir, env, LogPath); }
+            catch (Exception e) { return e.Message; }
+            SetChild(p);
+            try
+            {
+                while (!p.WaitForExit(200))
+                    if (token.IsCancellationRequested) return "Cancelled.";
+                int code = p.ExitCode ?? -1;
+                return code == 0 ? null
+                    : $"{what} failed (exit code {code}). Check your internet connection, then Retry. Show log has the details.";
+            }
+            finally
+            {
+                lock (this) if (child == p) child = null;
+                p.Dispose();
+            }
+        }
+
+        /// Deletes the junctions in DATA\python (only the links; what they point to stays).
+        private void RemovePythonLinks()
+        {
+            try
+            {
+                foreach (var d in Directory.GetDirectories(Paths.Pythons))
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0)
+                            Directory.Delete(d, false);
+                    }
+                    catch (Exception e) { AppendLog($"setup: can't remove link {d}: {e.Message}"); }
+                }
+            }
+            catch (Exception) { /* folder missing: nothing to remove */ }
+        }
+
+        /// python.exe in the newest real DATA\python\cpython-<version>.N-… folder, or null.
+        private static string RealPython(string version)
+        {
+            string best = null;
+            Version bestV = null;
+            string[] dirs;
+            try { dirs = Directory.GetDirectories(Paths.Pythons, $"cpython-{version}.*"); }
+            catch (Exception) { return null; }
+            foreach (var d in dirs)
+            {
+                try { if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue; }
+                catch (Exception) { continue; }
+                var parts = Path.GetFileName(d).Split('-');      // cpython-3.12.16-windows-x86_64-none
+                if (parts.Length < 3 || !parts[2].StartsWith("windows", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Version.TryParse(parts[1], out var v)) continue;  // skips 3.12.16+freethreaded
+                var exe = Path.Combine(d, "python.exe");
+                if (!File.Exists(exe)) continue;
+                if (bestV == null || v > bestV) { bestV = v; best = exe; }
+            }
+            return best;
         }
 
         // ---------------------------------------------------------------- run
