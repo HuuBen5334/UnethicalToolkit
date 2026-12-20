@@ -6,6 +6,7 @@ import { Overlay } from "./js/overlay.js";
 import { Organizer } from "./js/organize.js";
 import { panel } from "./js/panel.js";
 import { TOOLS, MENUS } from "./js/tools.js";
+import { initAssistant, toggleAssistant, assistantOpen, docChanged, resumeChat, chatLabel } from "./js/assistant.js";
 
 const wb = () => window.workbench || null;
 const S = { tabs: [], active: null, health: null, busy: 0, organizing: false, mode: null, dirtySent: null, globalQ: Promise.resolve() };
@@ -44,9 +45,13 @@ function renderTab(t) {
     h("span.nm", t.doc.name),
     h("button.close", { title: "Close", onclick: (e) => { e.stopPropagation(); closeTab(t); } }, "×"));
 }
+// The Start tab: always first, can't be closed or moved; shown when no document tab is active.
+const startTab = h("div.tab.start-tab", { role: "tab", title: "Start: open files, recent files and chats" }, h("span.nm", "Start"));
+startTab.addEventListener("mousedown", (e) => { if (e.button === 0) activate(null); });
 function renderTabs() {
   const strip = $("tabs");
-  strip.replaceChildren(...S.tabs.map((t) => { renderTab(t); return t.el; }));
+  startTab.classList.toggle("active", !S.active);
+  strip.replaceChildren(startTab, ...S.tabs.map((t) => { renderTab(t); return t.el; }));
 }
 function wireTabEl(t) {
   const el = t.el;
@@ -88,12 +93,13 @@ function activate(t) {
     else { t.viewer.show(); t.viewer.load(t.doc); }
   } else if (S.organizing) setOrganize(false);
   renderAll();
+  docChanged();
 }
 
 function cycleTabs(dir) {
-  if (S.tabs.length < 2) return;
-  const i = S.tabs.indexOf(S.active);
-  activate(S.tabs[(i + dir + S.tabs.length) % S.tabs.length]);
+  const all = [null, ...S.tabs];               // the Start tab is part of the cycle
+  const i = all.indexOf(S.active);
+  activate(all[(i + dir + all.length) % all.length]);
 }
 
 async function closeTab(t) {
@@ -524,15 +530,33 @@ function renderStatus() {
   $("stPath").title = d.path || "";
 }
 
+const ago = (t) => {
+  const s = Math.max(0, Date.now() / 1000 - (t || 0));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(t * 1000).toLocaleDateString();
+};
 const loadRecent = debounce(async () => {
   try {
     const r = await api("/api/recent");
-    const box = $("recent");
-    box.replaceChildren(...(r.files?.length ? [h("h4", "Recent"), ...r.files.map((f) => h("div.r", { title: f.path, onclick: () => openPaths([f.path]) },
-      h("span", f.name), h("span.p", "\u200E" + f.path)))] : []));
+    $("recent").replaceChildren(...(r.files?.length ? r.files.map((f) => h("div.r", { title: f.path, onclick: () => openPaths([f.path]) },
+      h("span", f.name), h("span.p", "\u200E" + f.path))) : [h("div.none", "Files you open appear here.")]));
+  } catch {}
+  try {
+    const { chats } = await api("/api/chats");
+    $("chats").replaceChildren(...(chats?.length ? chats.slice(0, 30).map((c) => h("div.r", { title: c.doc_path || c.doc_name || "", onclick: () => resumeChat(c) },
+      h("span", c.title || "Chat"), h("span.p.ltr", `${chatLabel(c)} · ${ago(c.updated)}`),
+      h("button.close", { title: "Delete chat", onclick: async (e) => {
+        e.stopPropagation();
+        if (await ask("Delete this chat?", c.title || "", [{ label: "Cancel", value: null }, { label: "Delete", value: true, danger: true }])) {
+          await api(`/api/chats/${c.id}/delete`, {}).catch(() => {});
+          loadRecent();
+        }
+      } }, "×"))) : [h("div.none", "Your AI Assistant chats appear here.")]));
   } catch {}
 }, 50);
-function showEmpty() { $("empty").hidden = S.tabs.length > 0; if (!S.tabs.length) loadRecent(); }
+function showEmpty() { $("empty").hidden = !!S.active; if (!S.active) loadRecent(); }
 
 function refreshState() {
   const any = S.tabs.some((t) => t.dirty);
@@ -565,6 +589,7 @@ function handleKey(e, fromViewer) {
   if (!modKey(e) || e.altKey) return false;      // ⌘ on macOS, Ctrl on Windows
   switch (k) {
     case "o": if (e.shiftKey) return false; openDialog(); return true;
+    case "j": if (e.shiftKey) return false; toggleAssistant(); return true;
     case "s": if (!S.active) return true; save(S.active, e.shiftKey); return true;
     case "p": if (e.shiftKey) return false; print(); return true;
     case "z": if (typing) return false; e.shiftKey ? redo() : undo(); return true;
@@ -627,7 +652,7 @@ window.addEventListener("beforeunload", (e) => {
 
 // ---------------------------------------------------------------------------------------------
 // Wiring
-const CMDS = { open: openDialog, save: () => save(), saveAs: () => save(S.active, true), print, undo, redo, organize: () => setOrganize(!S.organizing) };
+const CMDS = { assistant: () => toggleAssistant(), open: openDialog, save: () => save(), saveAs: () => save(S.active, true), print, undo, redo, organize: () => setOrganize(!S.organizing) };
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-cmd]");
   if (b && !b.disabled) { CMDS[b.dataset.cmd]?.(); return; }
@@ -648,8 +673,11 @@ async function init() {
     w.onDrag((s) => dropOn(s === "enter"));
     w.onCloseRequest(() => closeRequest());
   }
+  initAssistant({ activeTab: () => S.active, openPaths, onChatsChanged: () => { if (!S.active) loadRecent(); } });
+  $("startNewChat").onclick = () => { activate(null); toggleAssistant(true); };
   for (const el of document.querySelectorAll("[title]")) el.title = keyLabel(el.title);
   renderAll();
+  if (assistantOpen()) toggleAssistant(true);
   api("/api/health").then((hl) => { S.health = hl; }).catch(() => {});
   // Re-attach to docs the backend still has open (e.g. after a reload of this page).
   try {

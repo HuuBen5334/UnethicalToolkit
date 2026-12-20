@@ -58,3 +58,29 @@ def program_files() -> list[str]:
         if v and v not in out:
             out.append(v)
     return out or [r"C:\Program Files"]
+
+
+def popen_kwargs() -> dict:
+    """Keyword arguments for a background child process (Ollama)."""
+    if IS_WIN:
+        return {"creationflags": NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {}
+
+
+def stop_process(proc: subprocess.Popen, timeout: float = 5.0) -> None:
+    """Stop a child we started (and, on Windows, its own children)."""
+    if proc.poll() is not None:
+        return
+    try:
+        if IS_WIN:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
+        else:
+            proc.terminate()
+        proc.wait(timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        proc.kill()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass

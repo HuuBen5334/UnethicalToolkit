@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import convert, deps, pick
+from . import assistant, convert, deps, ollama, pick
 from .textlayer import MAX_MATCHES, compile_query
 from .config import MAX_UPLOAD, STATIC_DIR, Settings
 from .errors import ApiError
@@ -176,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI):
         threading.Thread(target=jobs.warm, daemon=True).start()
         yield
+        await run_in_threadpool(ollama.manager.stop)     # only if the assistant started it
         await run_in_threadpool(jobs.shutdown)
 
     app = FastAPI(title="PDF Editor", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -248,6 +249,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ApiError(409, "Not started with `python -m app.server`.", "no_server")
         server.should_exit = True
         return {"ok": True}
+
+    assistant.register(app, ws, settings.data_dir)
 
     @app.get("/api/recent")
     def recent():

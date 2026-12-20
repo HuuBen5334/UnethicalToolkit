@@ -42,6 +42,19 @@ Intel-Mac wheels), which also needs Ghostscript.
 
 Requirements: Python 3.12 (Workbench installs it with uv), macOS 14+ or Windows 10/11 x64.
 
+## Start tab and AI Assistant
+
+- **Start** is always the first tab: Open, drop PDFs, recent files and saved chats. It can't be closed.
+- **✦ AI Assistant** (top right, ⌘J / Ctrl+J) opens a sidebar on the right to chat with a local model
+  about the PDF in the active tab. Answers cite pages (click `p.2` to jump there). With no PDF open
+  it answers general questions.
+- It uses [Ollama](https://ollama.com/download) and the same models as Doc Chat (`gemma3:12b`,
+  `nomic-embed-text`), downloaded on first use. Ollama is only started when the assistant is opened,
+  and stopped on quit if PDF Editor started it. Nothing leaves the computer.
+- Short PDFs are read whole; long ones are searched (embeddings, or word matching while the embedding
+  model is missing). Scans need OCR first (Convert ▸ OCR).
+- Chats are saved in the data folder under `chats/` (the newest 200 are kept).
+
 ## How it works
 
 | Module | Role |

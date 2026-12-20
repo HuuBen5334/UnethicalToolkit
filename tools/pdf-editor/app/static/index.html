@@ -8,7 +8,7 @@
 // Load the current front end on every launch: /static has no cache headers, and a stale module
 // mixed with fresh ones breaks the app. Add new front-end modules to this list.
 (function () {
-  var v = Date.now(), m = ["app.js", "js/util.js", "js/viewer.js", "js/overlay.js", "js/organize.js", "js/panel.js", "js/tools.js"], imports = {};
+  var v = Date.now(), m = ["app.js", "js/util.js", "js/viewer.js", "js/overlay.js", "js/organize.js", "js/panel.js", "js/tools.js", "js/assistant.js"], imports = {};
   m.forEach(function (f) { imports["/static/" + f] = "/static/" + f + "?v=" + v; });
   document.write('<link rel="stylesheet" href="/static/app.css?v=' + v + '">');
   document.write('<script type="importmap">' + JSON.stringify({ imports: imports }) + '<\/script>');
@@ -40,6 +40,9 @@
   <div class="spacer"></div>
   <div id="msg" aria-live="polite"></div>
   <div id="spinner" class="spin" hidden title="Working…"></div>
+  <div class="group">
+    <button data-cmd="assistant" class="ai-btn" title="AI Assistant (⌘J)">✦ AI Assistant</button>
+  </div>
 </header>
 <nav id="tabs" role="tablist"></nav>
 <div id="body">
@@ -47,10 +50,15 @@
     <div id="viewers"></div>
     <div id="organize" hidden></div>
     <div id="empty" hidden>
-      <div class="empty-box">
-        <button data-cmd="open" class="primary">Open…</button>
-        <p class="hint">or drop PDFs here</p>
-        <div id="recent"></div>
+      <div class="start">
+        <div class="start-open">
+          <button data-cmd="open" class="primary big">Open PDF…</button>
+          <p class="hint">or drop PDFs here</p>
+        </div>
+        <div class="start-cols">
+          <section class="start-list"><h4>Recent files</h4><div id="recent"></div></section>
+          <section class="start-list"><h4>Chats <a id="startNewChat">New chat</a></h4><div id="chats"></div></section>
+        </div>
       </div>
     </div>
     <div id="modebar" hidden></div>
@@ -60,6 +68,7 @@
     <div id="panelBody"></div>
     <div class="panel-foot" id="panelFoot"></div>
   </aside>
+  <aside id="assistant" hidden></aside>
 </div>
 <footer id="status">
   <span id="stPages"></span><span id="stSize"></span><span id="stFile"></span><span id="stVer"></span><span id="stSaved"></span><span id="stPath" class="grow"></span>
