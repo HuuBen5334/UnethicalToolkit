@@ -69,6 +69,9 @@ jobs:
             echo "::endgroup::"
           done
           if [ ${#failed[@]} -gt 0 ]; then echo "::error::tests failed: ${failed[*]}"; exit 1; fi
+      - name: Mac uninstaller (throwaway installs in a temp folder)
+        if: runner.os == 'macOS'
+        run: bash uninstall/tests/test-mac.sh
 
   web:
     name: Media Extractor page
@@ -241,6 +244,67 @@ jobs:
           if (-not $w) { throw "The helper didn't reopen Workbench" }
           "Workbench reopened: pid $($w.Id)"
           $w | Stop-Process -Force
+      - name: Uninstaller removes everything (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path shell/windows/Output/Workbench-Setup.exe).Path
+          $script = (Resolve-Path uninstall/uninstall-windows.ps1).Path
+          $appDir = Join-Path $env:LOCALAPPDATA 'Programs\Workbench'
+          $data = Join-Path $env:LOCALAPPDATA 'Workbench'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0E3C1A-7F4D-4E8B-9C2A-5D1F8E3B7A40}_is1'
+          $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Workbench.lnk'
+          $mine = Join-Path $env:USERPROFILE 'Downloads\mine.txt'
+          function OpenWith { @(Get-ChildItem HKCU:\Software\Classes | Where-Object { $_.PSChildName -like '.*' } | Where-Object {
+            $ow = Join-Path $_.PSPath 'OpenWithProgids'; (Test-Path $ow) -and ((Get-Item $ow).GetValueNames() -contains 'Workbench.File') }).Count }
+          function Install {
+            Get-Process Workbench -ErrorAction SilentlyContinue | Stop-Process -Force
+            $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+            if ($p.ExitCode) { throw "install: exit code $($p.ExitCode)" }
+            Get-Process Workbench -ErrorAction SilentlyContinue | Stop-Process -Force
+            # What a used install has: each tool's data, logs, settings, Python, a downloaded update.
+            New-Item -ItemType Directory -Force "$data\data\doc-chat", "$data\logs", "$data\python\cpython", "$data\envs\doc-chat",
+              (Join-Path ([IO.Path]::GetTempPath()) 'Workbench-update'), (Split-Path $mine) | Out-Null
+            Set-Content "$data\data\doc-chat\library.db" 'docs'; Set-Content "$data\logs\doc-chat.log" 'log'; Set-Content "$data\settings.json" '{}'
+            Set-Content $mine 'my file'
+            # The test proves nothing unless the installer made these.
+            foreach ($must in @($key, "$appDir\Workbench.exe", $start, 'HKCU:\Software\Classes\Workbench.File')) { if (-not (Test-Path $must)) { throw "not installed: $must" } }
+            if (-not (OpenWith)) { throw "installer made no Open with entries" }
+          }
+          function Gone([string]$what) {
+            foreach ($p in @($key, $appDir, $start, 'HKCU:\Software\Classes\Workbench.File', 'HKCU:\Software\Classes\Applications\Workbench.exe',
+                             (Join-Path ([IO.Path]::GetTempPath()) 'Workbench-update'))) { if (Test-Path $p) { throw "${what}: still there: $p" } }
+            if (OpenWith) { throw "${what}: Open with entries left" }
+            if (-not (Test-Path $mine)) { throw "${what}: removed the user's own file" }
+          }
+          function Run([string[]]$a) {
+            # Empty input: like a run with no console, so it can never wait for an answer.
+            '' | & powershell -NoProfile -ExecutionPolicy Bypass -File $script @a | Out-Host
+            return $LASTEXITCODE
+          }
+
+          Install
+          $code = Run @('-DryRun'); if ($code) { throw "dry run: exit $code" }
+          if (-not (Test-Path "$appDir\Workbench.exe")) { throw "dry run removed the app" }
+          $code = Run @(); if ($code -ne 1) { throw "without -Yes and no console it should refuse (exit 1), got $code" }
+          if (-not (Test-Path "$appDir\Workbench.exe")) { throw "refusing removed the app" }
+
+          $code = Run @('-KeepData', '-Yes'); if ($code) { throw "-KeepData: exit $code" }
+          Gone '-KeepData'
+          if (-not (Test-Path "$data\data\doc-chat\library.db")) { throw "-KeepData removed the tools' data" }
+          $left = @(Get-ChildItem $data -Force | ForEach-Object Name)
+          if (($left -join ',') -ne 'data') { throw "-KeepData left more than data: $($left -join ', ')" }
+          "-KeepData: ok"
+
+          Install
+          $code = Run @('-Yes'); if ($code) { throw "full: exit $code" }
+          Gone 'full'
+          if (Test-Path $data) { throw "full: $data is still there" }
+          "full: ok"
+
+          $out = '' | & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Yes
+          if ($LASTEXITCODE -or -not ($out -match 'nothing to remove')) { throw "second run: $out" }
+          "second run: ok"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Workbench-Setup.exe

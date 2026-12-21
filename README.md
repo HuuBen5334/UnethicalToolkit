@@ -53,8 +53,8 @@ All versions: [Releases](https://github.com/HuuBen5334/UnethicalToolkit/releases
 3. In the installer, choose your options:
    - **Create a desktop shortcut** — tick to put Workbench on your desktop.
    - **Add Workbench to "Open with"** for PDF and media files (your default apps don't change).
-4. No administrator rights are needed: Workbench installs for your user only. Uninstall it
-   from **Settings → Apps**.
+4. No administrator rights are needed: Workbench installs for your user only. To remove it,
+   see [Uninstall](#uninstall).
 
 ## First launch
 
@@ -112,6 +112,56 @@ address and the app name.
 | App | `/Applications/Workbench.app` | `%LOCALAPPDATA%\Programs\Workbench` |
 | Data, Python, tool libraries | `~/Library/Application Support/Workbench` | `%LOCALAPPDATA%\Workbench` |
 | Logs | `~/Library/Logs/Workbench` | `%LOCALAPPDATA%\Workbench\logs` |
+
+## Uninstall
+
+The uninstall script removes everything Workbench put on your computer: the app, Python and
+the tools' libraries, each tool's data (Doc Chat documents and chats, PDF editor files,
+download history, the background-removal model), logs, settings, caches and "Open with"
+entries. It shows the list with sizes and asks before deleting anything. Files you saved in
+your own folders (downloads, converted videos, edited PDFs, processed images) are never
+touched.
+
+Download the script for your system, read it if you like, then run it:
+
+| System | Script |
+|---|---|
+| macOS | [uninstall-mac.sh](uninstall/uninstall-mac.sh) |
+| Windows | [uninstall-windows.ps1](uninstall/uninstall-windows.ps1) |
+
+**macOS** (in Terminal):
+
+```bash
+curl -fLO https://raw.githubusercontent.com/HuuBen5334/UnethicalToolkit/main/uninstall/uninstall-mac.sh
+```
+
+```bash
+bash uninstall-mac.sh
+```
+
+**Windows** (in PowerShell):
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/HuuBen5334/UnethicalToolkit/main/uninstall/uninstall-windows.ps1 -OutFile uninstall-windows.ps1
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\uninstall-windows.ps1
+```
+
+`-ExecutionPolicy Bypass` applies to this one run only; it doesn't change your settings.
+
+Options (same on both, spelled `--keep-data` on macOS and `-KeepData` on Windows):
+
+| Option | What it does |
+|---|---|
+| `--keep-data` / `-KeepData` | Keep each tool's own data, so a later reinstall picks up where you left off |
+| `--dry-run` / `-DryRun` | Only show what would be removed |
+| `--yes` / `-Yes` | Don't ask (for scripts) |
+
+Quit Workbench first, or the script asks it to quit. On Windows, **Settings → Apps →
+Workbench → Uninstall** also works, but it keeps your data, logs and settings; the script
+removes those too.
 
 ## Building from source
 
