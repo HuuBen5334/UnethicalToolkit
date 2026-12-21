@@ -16,6 +16,7 @@ using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -138,7 +139,7 @@ namespace Workbench
         private void Offer(Release rel)
         {
             form.BringWindowToFront();
-            string notes = rel.Notes.Replace("\r", "").Trim();
+            string notes = PlainNotes(rel.Notes);
             if (notes.Length > 700) notes = notes.Substring(0, 700) + "…";
             using (var dlg = new UpdatePrompt(
                 $"Workbench {Show(rel.Version)} is available",
@@ -153,6 +154,31 @@ namespace Workbench
                     settings.Save();
                 }
             }
+        }
+
+        /// Release notes as plain text: GitHub's Markdown without heading marks, bold, code marks,
+        /// link targets, "by @user in <url>", the New Contributors section or the Full Changelog line.
+        public static string PlainNotes(string markdown)
+        {
+            var lines = new List<string>();
+            bool skipSection = false;
+            foreach (string raw in (markdown ?? "").Replace("\r", "").Split('\n'))
+            {
+                string l = raw.Trim();
+                if (l.StartsWith("<!--") || l.Contains("Full Changelog")) continue;
+                if (l.StartsWith("#"))
+                {
+                    l = l.TrimStart('#').Trim();
+                    skipSection = string.Equals(l, "New Contributors", StringComparison.OrdinalIgnoreCase);
+                }
+                if (skipSection) continue;
+                if (l.StartsWith("* ") || l.StartsWith("- ") || l.StartsWith("+ ")) l = "• " + l.Substring(2);
+                l = Regex.Replace(l, @"\[([^\]]*)\]\([^)]*\)", "$1");
+                l = Regex.Replace(l, @" by @[A-Za-z0-9_.-]+( in https?://\S+)?$", "");
+                l = Regex.Replace(l, @"\*\*|__|`", "");
+                lines.Add(l);
+            }
+            return Regex.Replace(string.Join("\n", lines), @"\n{3,}", "\n\n").Trim();
         }
 
         // ------------------------------------------------------------ installing

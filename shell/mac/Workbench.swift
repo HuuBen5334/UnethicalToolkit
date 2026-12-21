@@ -1439,7 +1439,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         app?.bringToFront()
         let a = NSAlert()
         a.messageText = "Workbench \(latest) is available"
-        var notes = (rel.body ?? "").replacingOccurrences(of: "\r", with: "")
+        var notes = Self.plainNotes(rel.body ?? "")
         if notes.count > 700 { notes = String(notes.prefix(700)) + "…" }
         a.informativeText = "You have \(current). Update now? Workbench stops its tools, installs the update and reopens."
             + (notes.isEmpty ? "" : "\n\n" + notes)
@@ -1451,6 +1451,30 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         case .alertThirdButtonReturn: UserDefaults.standard.set(latest, forKey: Self.skipKey)
         default: break
         }
+    }
+
+    /// Release notes as plain text: GitHub's Markdown without headings marks, bold, code marks,
+    /// link targets, "by @user in <url>", the New Contributors section or the Full Changelog line.
+    static func plainNotes(_ markdown: String) -> String {
+        var lines: [String] = []
+        var skipSection = false
+        for raw in markdown.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n") {
+            var l = raw.trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("<!--") || l.contains("Full Changelog") { continue }
+            if l.hasPrefix("#") {
+                l = l.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+                skipSection = l.lowercased() == "new contributors"
+            }
+            if skipSection { continue }
+            if l.hasPrefix("* ") || l.hasPrefix("- ") || l.hasPrefix("+ ") { l = "• " + l.dropFirst(2) }
+            l = l.replacingOccurrences(of: #"\[([^\]]*)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+            l = l.replacingOccurrences(of: #" by @[A-Za-z0-9_.-]+( in https?://\S+)?$"#, with: "", options: .regularExpression)
+            l = l.replacingOccurrences(of: #"\*\*|__|`"#, with: "", options: .regularExpression)
+            lines.append(l)
+        }
+        return lines.joined(separator: "\n")
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // ---- installing

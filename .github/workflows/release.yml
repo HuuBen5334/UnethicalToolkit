@@ -270,13 +270,22 @@ jobs:
           cd assets
           sha256sum Workbench-mac.zip Workbench-Setup.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Release notes (the tag's message, shown as is in the in-app update prompt)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq 'select(.object.type == "tag") | .object.sha')
+          if [ -n "$sha" ]; then gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message > notes.md; else : > notes.md; fi
+          cat notes.md
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.ref_name }}
           name: Workbench ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ !contains(github.ref_name, '-') }}
-          generate_release_notes: true
+          body_path: notes.md
+          generate_release_notes: false
           fail_on_unmatched_files: true
           overwrite_files: true
           files: |
