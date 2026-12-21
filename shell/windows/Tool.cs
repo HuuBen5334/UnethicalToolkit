@@ -9,6 +9,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -430,6 +431,7 @@ namespace Workbench
         /// The HTTP status code, or 0 if there was no answer.
         private static int Http(Uri u, string method, int timeoutMs)
         {
+            if (!Listening(u)) return 0;
             try
             {
                 var req = (HttpWebRequest)WebRequest.Create(u);
@@ -452,6 +454,20 @@ namespace Workbench
                 using (r) return (int)r.StatusCode;
             }
             catch (Exception) { return 0; }
+        }
+
+        /// Whether something accepts connections on a local URL's port. Windows retries a refused
+        /// connection for about 1 s before giving up, so a tool that isn't listening yet would make
+        /// every check wait that long; a connect that hasn't succeeded in 150 ms counts as "not yet".
+        private static bool Listening(Uri u)
+        {
+            if (!u.IsLoopback) return true;
+            using (var c = new TcpClient(u.HostNameType == UriHostNameType.IPv6 ? AddressFamily.InterNetworkV6
+                                                                                 : AddressFamily.InterNetwork))
+            {
+                try { return c.ConnectAsync(u.Host, u.Port).Wait(150) && c.Connected; }
+                catch (Exception) { return false; }
+            }
         }
 
         // ---------------------------------------------------------------- stop
