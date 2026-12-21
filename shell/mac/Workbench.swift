@@ -1124,6 +1124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var launched = false
     var openedEarly: [URL] = []      // files opened before the window existed
     var discardConfirmed = false     // "Quit Anyway" was already chosen
+    let updater = Updater()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         tools = loadTools()
@@ -1153,6 +1154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         launched = true
+        updater.app = self
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.updater.check(userInitiated: false) }
 
         for t in tools where t.m.autostart == true { t.start() }
         if tools.isEmpty {
@@ -1265,6 +1268,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: menus
 
+    @objc func checkForUpdates(_ s: Any?) { updater.check(userInitiated: true) }
+    @objc func toggleAutoUpdate(_ s: NSMenuItem) {
+        updater.automatic.toggle()
+        s.state = updater.automatic ? .on : .off
+    }
     @objc func reload(_ s: Any?) { current?.reloadOrStart() }
     @objc func stopCurrent(_ s: Any?) {
         guard let t = current, t.startedByUs, t.state != .stopping else { return }
@@ -1303,7 +1311,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             i.target = target
             return i
         }
+        let auto = mi("Check for Updates Automatically", #selector(toggleAutoUpdate(_:)), "", target: self)
+        auto.state = updater.automatic ? .on : .off
         add("Workbench", [
+            mi("Check for Updates…", #selector(checkForUpdates(_:)), "", target: self),
+            auto,
+            .separator(),
             mi("Hide Workbench", #selector(NSApplication.hide(_:)), "h"),
             mi("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             .separator(),
@@ -1343,6 +1356,278 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             mi("Close", #selector(closeRequest(_:)), "w", target: self),
         ])
         NSApp.mainMenu = main
+    }
+}
+
+
+// MARK: updates
+
+/// When Workbench opens, asks GitHub for the latest release. If it's newer, offers to install it
+/// in place: download Workbench-mac.zip, check it against the release's SHA256SUMS.txt, unpack it
+/// next to this app, then quit (stopping the tools as usual) and let a small helper swap the app
+/// and reopen it. Downloads made by the app itself carry no quarantine flag, so no Gatekeeper prompt.
+final class Updater: NSObject, URLSessionDownloadDelegate {
+    static let repo = "HuuBen5334/UnethicalToolkit"
+    static let autoKey = "checkForUpdatesAutomatically"
+    static let skipKey = "skippedUpdateVersion"
+
+    struct Asset: Decodable { let name: String; let browser_download_url: String }
+    struct Release: Decodable { let tag_name: String; let body: String?; let html_url: String; let assets: [Asset] }
+
+    weak var app: AppDelegate?
+    private var busy = false
+    private var panel: NSPanel?
+    private var bar: NSProgressIndicator?
+    private var label: NSTextField?
+    private var task: URLSessionDownloadTask?
+    private var finished: ((URL?, Error?) -> Void)?
+    private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
+
+    var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0" }
+    var automatic: Bool {
+        get { UserDefaults.standard.object(forKey: Self.autoKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: Self.autoKey) }
+    }
+
+    static func parts(_ v: String) -> [Int] {
+        let core = v.trimmingCharacters(in: CharacterSet(charactersIn: "vV")).split(separator: "-").first ?? ""
+        return core.split(separator: ".").map { Int($0) ?? 0 } + [0, 0, 0]
+    }
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        let x = parts(a), y = parts(b)
+        for i in 0..<3 where x[i] != y[i] { return x[i] > y[i] }
+        return false
+    }
+
+    // ---- checking
+    func check(userInitiated: Bool) {
+        if busy { if userInitiated { panel?.makeKeyAndOrderFront(nil) }; return }
+        // Builds without a version (local development) only check when asked.
+        if !userInitiated && (!automatic || current == "0.0.0") { return }
+        busy = true
+        // WORKBENCH_UPDATE_URL: a test server's "latest release" JSON (development only).
+        let api = ProcessInfo.processInfo.environment["WORKBENCH_UPDATE_URL"].flatMap(URL.init(string:))
+            ?? URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest")!
+        var req = URLRequest(url: api,
+                             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Workbench-Updater", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            DispatchQueue.main.async {
+                self.busy = false
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard err == nil, code == 200, let data,
+                      let rel = try? JSONDecoder().decode(Release.self, from: data) else {
+                    if userInitiated {
+                        self.tell("Couldn't check for updates",
+                                  err?.localizedDescription ?? "GitHub answered with status \(code). Try again later.")
+                    }
+                    return
+                }
+                self.offer(rel, userInitiated: userInitiated)
+            }
+        }.resume()
+    }
+
+    private func offer(_ rel: Release, userInitiated: Bool) {
+        let latest = rel.tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        guard Self.isNewer(latest, than: current) else {
+            if userInitiated { tell("Workbench is up to date", "You have the latest version, \(current).") }
+            return
+        }
+        if !userInitiated && UserDefaults.standard.string(forKey: Self.skipKey) == latest { return }
+        app?.bringToFront()
+        let a = NSAlert()
+        a.messageText = "Workbench \(latest) is available"
+        var notes = (rel.body ?? "").replacingOccurrences(of: "\r", with: "")
+        if notes.count > 700 { notes = String(notes.prefix(700)) + "…" }
+        a.informativeText = "You have \(current). Update now? Workbench stops its tools, installs the update and reopens."
+            + (notes.isEmpty ? "" : "\n\n" + notes)
+        a.addButton(withTitle: "Update Now")
+        a.addButton(withTitle: "Later")
+        a.addButton(withTitle: "Skip This Version")
+        switch a.runModal() {
+        case .alertFirstButtonReturn: install(rel, version: latest)
+        case .alertThirdButtonReturn: UserDefaults.standard.set(latest, forKey: Self.skipKey)
+        default: break
+        }
+    }
+
+    // ---- installing
+    private func install(_ rel: Release, version: String) {
+        let appURL = Bundle.main.bundleURL
+        let parent = appURL.deletingLastPathComponent()
+        let page = URL(string: rel.html_url)
+        if appURL.path.contains("/AppTranslocation/") {
+            return fallback("Move Workbench to your Applications folder first",
+                            "macOS is running Workbench from a temporary read-only copy, so it can't update itself. Drag Workbench into Applications, open it from there, then update.", page)
+        }
+        guard FileManager.default.isWritableFile(atPath: parent.path) else {
+            return fallback("Workbench can't update itself here",
+                            "You don't have permission to change \(parent.path). Download the update and install it by hand.", page)
+        }
+        guard let zip = rel.assets.first(where: { $0.name == "Workbench-mac.zip" }).flatMap({ URL(string: $0.browser_download_url) }),
+              let sums = rel.assets.first(where: { $0.name == "SHA256SUMS.txt" }).flatMap({ URL(string: $0.browser_download_url) }) else {
+            return fallback("This release can't be installed automatically",
+                            "It has no Workbench-mac.zip or checksum file. Download it from the release page instead.", page)
+        }
+        busy = true
+        showProgress("Downloading Workbench \(version)…")
+        download(zip) { file, err in
+            guard let file else {
+                self.busy = false; self.hideProgress()
+                if (err as? URLError)?.code == .cancelled { return }
+                return self.tell("The download failed", err?.localizedDescription ?? "Try again later.")
+            }
+            self.label?.stringValue = "Checking the download…"
+            self.bar?.isIndeterminate = true
+            self.bar?.startAnimation(nil)
+            URLSession.shared.dataTask(with: sums) { data, _, err in
+                DispatchQueue.main.async {
+                    let result = Result<URL, Error> {
+                        // The zip goes as soon as it's checked and unpacked: quitting skips any later cleanup.
+                        defer { try? FileManager.default.removeItem(at: file) }
+                        guard let data, let text = String(data: data, encoding: .utf8) else {
+                            throw ToolError(message: "Couldn't download the checksums: \(err?.localizedDescription ?? "no data").")
+                        }
+                        return try self.verifyAndUnpack(file, sums: text, version: version, into: parent)
+                    }
+                    do {
+                        let staged = try result.get()
+                        self.hideProgress()
+                        self.busy = false
+                        self.swapAndRelaunch(staged, appURL: appURL)
+                    } catch {
+                        self.busy = false; self.hideProgress()
+                        self.tell("The update wasn't installed", (error as? ToolError)?.message ?? error.localizedDescription)
+                    }
+                }
+            }.resume()
+        }
+    }
+
+    private func verifyAndUnpack(_ zip: URL, sums: String, version: String, into parent: URL) throws -> URL {
+        let want = sums.split(separator: "\n").compactMap { line -> String? in
+            let f = line.split(separator: " ", omittingEmptySubsequences: true)
+            return f.count >= 2 && f.last!.trimmingCharacters(in: CharacterSet(charactersIn: "*")) == "Workbench-mac.zip" ? String(f[0]).lowercased() : nil
+        }.first
+        guard let want else { throw ToolError(message: "The release's checksum file doesn't list Workbench-mac.zip.") }
+        guard let h = FileHandle(forReadingAtPath: zip.path) else { throw ToolError(message: "Can't read the download.") }
+        defer { try? h.close() }
+        var hasher = SHA256()
+        while let chunk = try h.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        let got = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard got == want else { throw ToolError(message: "The download doesn't match the published checksum, so it was discarded.") }
+
+        let stage = parent.appendingPathComponent(".Workbench-update-\(version)")
+        try? FileManager.default.removeItem(at: stage)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        try run("/usr/bin/ditto", ["-x", "-k", zip.path, stage.path])
+        let newApp = stage.appendingPathComponent("Workbench.app")
+        let info = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist"))
+        guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
+              info?["CFBundleShortVersionString"] as? String == version else {
+            try? FileManager.default.removeItem(at: stage)
+            throw ToolError(message: "The downloaded app isn't Workbench \(version).")
+        }
+        _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", newApp.path])
+        return newApp
+    }
+
+    private func swapAndRelaunch(_ newApp: URL, appURL: URL) {
+        guard let app, confirmDiscard(app.tools, verb: "Update") else {
+            try? FileManager.default.removeItem(at: newApp.deletingLastPathComponent())
+            return
+        }
+        app.discardConfirmed = true
+        // Waits for this process to exit, swaps the bundles (the old one is kept until the new
+        // one is in place), removes the staging folder and opens the new app.
+        let script = """
+        pid="$1"; old="$2"; new="$3"; stage="$4"
+        i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done
+        prev="$old.previous"
+        rm -rf "$prev"
+        if mv "$old" "$prev"; then
+          if mv "$new" "$old"; then rm -rf "$prev"; else mv "$prev" "$old"; fi
+        fi
+        rm -rf "$stage"
+        open "$old"
+        """
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", script, "workbench-update", String(getpid()), appURL.path, newApp.path,
+                       newApp.deletingLastPathComponent().path]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch {
+            return tell("The update wasn't installed", "Couldn't start the installer: \(error.localizedDescription)")
+        }
+        NSApp.terminate(nil)
+    }
+
+    // ---- downloading with progress
+    private func download(_ url: URL, done: @escaping (URL?, Error?) -> Void) {
+        finished = done
+        var req = URLRequest(url: url)
+        req.setValue("Workbench-Updater", forHTTPHeaderField: "User-Agent")
+        task = session.downloadTask(with: req)
+        task?.resume()
+    }
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
+                    totalBytesWritten done: Int64, totalBytesExpectedToWrite total: Int64) {
+        guard total > 0 else { return }
+        bar?.doubleValue = Double(done) / Double(total) * 100
+        label?.stringValue = String(format: "Downloading… %.0f of %.0f MB", Double(done) / 1e6, Double(total) / 1e6)
+    }
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else {
+            finished?(nil, ToolError(message: "The server answered with status \(code)."))
+            finished = nil
+            return
+        }
+        // `location` is deleted when this returns: keep a copy.
+        let keep = FileManager.default.temporaryDirectory.appendingPathComponent("Workbench-update-\(UUID().uuidString).zip")
+        do { try FileManager.default.moveItem(at: location, to: keep); finished?(keep, nil) } catch { finished?(nil, error) }
+        finished = nil
+    }
+    func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { finished?(nil, error); finished = nil }
+    }
+
+    // ---- small UI helpers
+    private func showProgress(_ text: String) {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 112), styleMask: [.titled], backing: .buffered, defer: false)
+        p.title = "Updating Workbench"
+        let l = NSTextField(labelWithString: text)
+        l.frame = NSRect(x: 20, y: 72, width: 340, height: 18)
+        let b = NSProgressIndicator(frame: NSRect(x: 20, y: 48, width: 340, height: 16))
+        b.isIndeterminate = false; b.minValue = 0; b.maxValue = 100
+        let c = NSButton(title: "Cancel", target: self, action: #selector(cancelDownload))
+        c.frame = NSRect(x: 280, y: 10, width: 84, height: 30)
+        [l, b, c].forEach { p.contentView?.addSubview($0) }
+        p.center(); p.isReleasedWhenClosed = false
+        p.makeKeyAndOrderFront(nil)
+        panel = p; bar = b; label = l
+    }
+    @objc private func cancelDownload() { task?.cancel() }
+    private func hideProgress() { panel?.orderOut(nil); panel = nil; bar = nil; label = nil }
+    private func tell(_ title: String, _ text: String) {
+        let a = NSAlert(); a.messageText = title; a.informativeText = text; a.runModal()
+    }
+    private func fallback(_ title: String, _ text: String, _ page: URL?) {
+        let a = NSAlert(); a.messageText = title; a.informativeText = text
+        a.addButton(withTitle: "Open Download Page"); a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn, let page { NSWorkspace.shared.open(page) }
+    }
+    @discardableResult private func run(_ exe: String, _ args: [String]) throws -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: exe); p.arguments = args
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        try p.run(); p.waitUntilExit()
+        if p.terminationStatus != 0 { throw ToolError(message: "\(URL(fileURLWithPath: exe).lastPathComponent) failed (\(p.terminationStatus)).") }
+        return p.terminationStatus
     }
 }
 

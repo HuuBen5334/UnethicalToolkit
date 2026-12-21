@@ -20,6 +20,7 @@ namespace Workbench
 
         private readonly List<Tool> tools;
         private readonly Settings settings = Settings.Load();
+        private Updater updater;
         private readonly MenuStrip menu = new MenuStrip();
         private readonly SplitContainer split = new SplitContainer();
         private readonly ListBox sidebar = new ListBox();
@@ -93,6 +94,7 @@ namespace Workbench
                 split.Panel1Collapsed = settings.SidebarHidden;
             };
             Shown += (s, e) => Launched();
+            updater = new Updater(this, settings);
             Resize += (s, e) => { if (WindowState != FormWindowState.Minimized) lastState = WindowState; };
         }
 
@@ -127,6 +129,9 @@ namespace Workbench
 
         private void Launched()
         {
+            var updateTimer = new Timer { Interval = 2000 };
+            updateTimer.Tick += (s, e) => { updateTimer.Dispose(); if (!quitting) updater.Check(userInitiated: false); };
+            updateTimer.Start();
             foreach (var t in tools.Where(t => t.M.Autostart)) t.Start();
             if (tools.Count == 0)
             {
@@ -437,8 +442,14 @@ namespace Workbench
             };
 
             var help = new ToolStripMenuItem("&Help");
+            var autoUpdate = new ToolStripMenuItem("Check for Updates &Automatically") { CheckOnClick = true };
+            autoUpdate.Click += (s, e) => { settings.AutoUpdate = autoUpdate.Checked; settings.Save(); };
+            help.DropDownOpening += (s, e) => autoUpdate.Checked = settings.AutoUpdate;
             help.DropDownItems.AddRange(new ToolStripItem[]
             {
+                Item("Check for &Updates…", null, () => updater.Check(userInitiated: true)),
+                autoUpdate,
+                new ToolStripSeparator(),
                 Item("&Source Code and Licence", null, () => Shell.Open(SourceUrl)),
                 Item("&About Workbench", null, About),
             });
@@ -548,6 +559,25 @@ namespace Workbench
             quitting = true;
             Hide();
             _ = QuitAsync();
+        }
+
+        /// Before quitting for an update: no dialog open, and unsaved work confirmed. Then Close()
+        /// quits without asking again.
+        public bool ReadyToQuitForUpdate()
+        {
+            if (quitting) return false;
+            if (dialogOpen || OwnedForms.Any(f => f.Visible))
+            {
+                MessageBox.Show(this, "Close the open dialog, then try the update again.", "Updating Workbench",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
+            if (!discardConfirmed)
+            {
+                if (!Dialogs.ConfirmDiscard(this, tools, "Update")) { BringWindowToFront(); return false; }
+                discardConfirmed = true;
+            }
+            return true;
         }
 
         private async Task QuitAsync()

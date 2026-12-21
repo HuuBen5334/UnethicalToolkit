@@ -202,6 +202,45 @@ jobs:
           $f = "shell/windows/Output/Workbench-Setup.exe"
           if (-not (Test-Path $f)) { throw "$f was not produced" }
           Get-Item $f | Format-List Name, Length
+      - name: Silent install, then update in place the way the app does
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path shell/windows/Output/Workbench-Setup.exe).Path
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Workbench\Workbench.exe'
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "First install: exit code $($p.ExitCode)" }
+          if (-not (Test-Path $app)) { throw "$app is missing after the install" }
+
+          # Same helper as Updater.StartHelper (shell/windows/Updater.cs): wait for the app's
+          # process to exit, run the installer silently, delete it, reopen Workbench.
+          $tmp = Join-Path $env:RUNNER_TEMP 'Workbench-Setup-update.exe'
+          Copy-Item $setup $tmp
+          $log = Join-Path $env:RUNNER_TEMP 'updater.log'
+          $fake = Start-Process powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 3' -PassThru
+          function Q($s) { "'" + $s.Replace("'", "''") + "'" }
+          $script = @(
+            "`$ErrorActionPreference = 'SilentlyContinue'",
+            "Wait-Process -Id $($fake.Id) -Timeout 600",
+            "`$p = Start-Process -FilePath $(Q $tmp) -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru",
+            "Add-Content -LiteralPath $(Q $log) -Value ('updater: installer exit code ' + `$p.ExitCode)",
+            "Remove-Item -LiteralPath $(Q $tmp) -Force",
+            "Start-Process -FilePath $(Q $app)"
+          ) -join "`n"
+          $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+          $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $h = Start-Process $ps -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand',$enc -PassThru
+          if (-not $h.WaitForExit(300000)) { throw "The update helper didn't finish in 5 minutes" }
+          Get-Content $log
+          if (-not (Select-String -Path $log -Pattern 'installer exit code 0$' -Quiet)) { throw "The update install failed" }
+          if (Test-Path $tmp) { throw "The helper didn't delete the installer" }
+          $w = $null
+          for ($i = 0; $i -lt 30 -and -not $w; $i++) {
+            Start-Sleep 1
+            $w = Get-Process Workbench -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }
+          }
+          if (-not $w) { throw "The helper didn't reopen Workbench" }
+          "Workbench reopened: pid $($w.Id)"
+          $w | Stop-Process -Force
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Workbench-Setup.exe
@@ -226,7 +265,11 @@ jobs:
         with:
           name: Workbench-Setup.exe
           path: assets
-      - run: ls -l assets
+      - name: Checksums (the in-app updater verifies its download against these)
+        run: |
+          cd assets
+          sha256sum Workbench-mac.zip Workbench-Setup.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.ref_name }}
@@ -239,3 +282,4 @@ jobs:
           files: |
             assets/Workbench-mac.zip
             assets/Workbench-Setup.exe
+            assets/SHA256SUMS.txt

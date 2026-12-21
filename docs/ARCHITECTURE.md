@@ -85,6 +85,25 @@ Tests use 47660–47679.
    "Show in folder" notice, external links in the default browser, Open With routing by
    `opens`, native file drops with real paths when `fileDrops` is true.
 
+7. **Updates** (Mac `Updater` in `Workbench.swift`, Windows `Updater.cs`):
+   - **When:** two seconds after launch (unless turned off, or the build has no version), or from
+     Check for Updates….
+   - **Check:** GET `api.github.com/repos/HuuBen5334/UnethicalToolkit/releases/latest`, compare
+     `tag_name` with the app's version, and respect "Skip This Version".
+   - **Update Now, the download:** fetch the platform asset (`Workbench-mac.zip` /
+     `Workbench-Setup.exe`). Its SHA-256 must match the release's `SHA256SUMS.txt` (written by
+     the release job); otherwise nothing is installed.
+   - **Mac install:** unpack next to the app with `ditto`, and check that the bundle id and
+     version match. A `/bin/sh` helper waits for the app to quit (tools stopped as usual), then
+     swaps the bundles (the old one is kept until the new one is in place) and reopens.
+   - **Windows install:** a hidden PowerShell helper waits for the app to quit, then runs the
+     installer `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` (it keeps the first install's folder
+     and choices), deletes it, logs its exit code and reopens Workbench. CI runs this same
+     sequence on every Windows build.
+   - **Mac fallback:** run from App Translocation, or from a folder that isn't writable, and the
+     Mac app offers the download page instead.
+   - **Testing:** `WORKBENCH_UPDATE_URL` points the check at a test server's JSON.
+
 ## Page bridge `window.workbench` (identical on both platforms)
 
 Injected before page scripts, top frame of the tool's own origin only. Every call returns

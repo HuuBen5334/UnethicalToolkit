@@ -70,6 +70,28 @@ Extra components, only if you use the feature:
 | PDF OCR (scanned PDFs) | Tesseract | Mac: `brew install tesseract` · Windows: [UB Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki) |
 | PDF compression (best results) | Ghostscript | Mac: `brew install ghostscript` · Windows: [ghostscript.com](https://ghostscript.com/releases/gsdnld.html) |
 
+## Updates
+
+Each time Workbench opens, it asks GitHub whether a newer release exists. If one does, you can
+choose **Update Now**, **Later** or **Skip This Version**.
+
+**Update Now** does everything for you:
+1. Workbench downloads the new version.
+2. It checks the download against the release's published checksum (`SHA256SUMS.txt`) and
+   discards it if they don't match.
+3. It stops its tools, installs the update and reopens.
+
+Your data and tool setups are kept. Because Workbench downloads the update itself, the
+security warnings from [Install on macOS](#install-on-macos) don't appear again.
+
+| | macOS | Windows |
+|---|---|---|
+| Check now | Workbench ▸ Check for Updates… | Help ▸ Check for Updates… |
+| Turn the automatic check off | Workbench ▸ Check for Updates Automatically | Help ▸ Check for Updates Automatically |
+
+The check sends nothing about you. GitHub sees only what any download shows it: your IP
+address and the app name.
+
 ## Keyboard shortcuts
 
 | macOS | Windows | Action |

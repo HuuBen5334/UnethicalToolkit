@@ -132,6 +132,8 @@ namespace Workbench
         public bool Maximized;
         public int SidebarWidth;
         public bool SidebarHidden;
+        public bool AutoUpdate = true;    // check for updates when Workbench opens
+        public string SkippedVersion;     // "Skip This Version" in the update prompt
 
         public static Settings Load()
         {
@@ -147,6 +149,8 @@ namespace Workbench
                 s.Maximized = w.Bool("maximized");
                 s.SidebarWidth = (int)(d.Num("sidebarWidth") ?? 0);
                 s.SidebarHidden = d.Bool("sidebarHidden");
+                s.AutoUpdate = d.OptBool("autoUpdate") ?? true;
+                s.SkippedVersion = d.Str("skippedVersion");
             }
             catch (Exception) { }
             return s;
@@ -161,7 +165,9 @@ namespace Workbench
                     ["selectedTool"] = SelectedTool,
                     ["sidebarWidth"] = SidebarWidth,
                     ["sidebarHidden"] = SidebarHidden,
+                    ["autoUpdate"] = AutoUpdate,
                 };
+                if (SkippedVersion != null) d["skippedVersion"] = SkippedVersion;
                 if (Bounds is Rectangle b)
                     d["window"] = new Dictionary<string, object>
                     {
