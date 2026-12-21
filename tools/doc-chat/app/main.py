@@ -240,6 +240,12 @@ def ollama_retry(_: dict | None = None) -> dict:
     return {"started": ollama.manager.ensure()}
 
 
+@app.post("/api/ollama/install")
+def ollama_install(_: dict | None = None) -> dict:
+    """The page's Install Ollama button: download, verify and install it, then start it."""
+    return {"started": ollama.installer.start()}
+
+
 # ---- chat -----------------------------------------------------------------
 
 class Turn(BaseModel):

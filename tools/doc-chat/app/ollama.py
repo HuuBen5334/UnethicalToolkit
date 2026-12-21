@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from . import sysutil
+from . import ollama_install, sysutil
 
 log = logging.getLogger("doc-chat")
 
@@ -204,7 +204,7 @@ class Manager:
     def status(self) -> dict:
         names = _model_names()
         running = names is not None
-        if running and self.state in ("missing", "error") and not self._stopping:
+        if running and self.state in ("missing", "error") and not self._stopping and not installer.busy():
             self.ensure()            # the user started Ollama meanwhile: check the models
         out = {
             "running": running,
@@ -213,6 +213,8 @@ class Manager:
             "installed": running or find_binary() is not None,
             "started_here": self.proc is not None,
             "download_url": DOWNLOAD_URL,
+            "can_install": installer.supported(),
+            "install": installer.status(),
             "chat_model": CHAT_MODEL,
             "embed_model": EMBED_MODEL,
             "chat_ready": bool(running and _has(names, CHAT_MODEL)),
@@ -224,6 +226,10 @@ class Manager:
 
 
 manager = Manager()
+# "Install Ollama" in the page: download, verify and install it, then start it as above.
+# Its folder is shared by the tools (their data folders' parent), so only one installs at a time.
+installer = ollama_install.Installer(sysutil.data_dir().parent / ".ollama-install",
+                                     on_done=lambda: manager.ensure())
 
 
 def status() -> dict:

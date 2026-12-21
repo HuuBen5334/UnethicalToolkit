@@ -193,6 +193,11 @@ def register(app: FastAPI, ws, data_dir: Path) -> None:
         """Opening the assistant (or its Retry button): find/start Ollama, pull the models."""
         return {"started": ollama.manager.ensure()}
 
+    @app.post("/api/assistant/install-ollama")
+    def install_ollama(_: dict | None = None):
+        """The Install Ollama button: download, verify and install it, then start it."""
+        return {"started": ollama.installer.start()}
+
     @app.get("/api/chats")
     def chats():
         return {"chats": store.list()}

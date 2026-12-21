@@ -114,14 +114,26 @@ function renderStatus() {
     const pct = s.pull.total ? Math.round((100 * s.pull.completed) / s.pull.total) : 0;
     html = `Downloading ${esc(s.pull.model)} (first use only)… ${pct}%<div class="as-bar"><i style="width:${pct}%"></i></div>`;
   } else if (s.pull_error) html = `${esc(s.pull_error)} <a data-retry>Retry</a>`;
-  else if (s.state === "missing" || (!s.installed && !s.running)) {
+  else if (["downloading", "verifying", "installing"].includes(s.install?.state)) {
+    const i = s.install, pct = i.total ? Math.round((100 * i.done) / i.total) : 0;
+    html = i.state === "verifying" ? "Checking Ollama's download…" : i.state === "installing" ? "Installing Ollama…" :
+      `Downloading Ollama (one time)… ${pct}%<div class="as-bar"><i style="width:${pct}%"></i></div>`;
+  } else if (!s.installed && !s.running && s.can_install) {
+    html = `The assistant runs on Ollama (free), which isn't installed. <a data-install>Install Ollama</a> · <a data-dl>Download it yourself</a> · <a data-retry>Retry</a>` +
+      (s.install?.state === "error" ? `<div>${esc(s.install.error)}</div>` : "");
+  } else if (s.state === "missing" || (!s.installed && !s.running)) {
     html = `The assistant runs on Ollama, which isn't installed. <a data-dl>Download Ollama</a> · <a data-retry>Retry</a>`;
   } else if (s.state === "error") html = `${esc(s.error || "Ollama didn't start.")} <a data-retry>Retry</a>`;
   else if (s.state === "starting" || s.state === "checking") html = "Starting Ollama…";
   else html = `Getting the model ready… <a data-retry>Retry</a>`;
   b.hidden = !html;
+  if (b.dataset.html === html) return;   // unchanged: keep the links (a redraw can eat a click)
+  b.dataset.html = html;
   b.innerHTML = html;
   b.querySelector("[data-retry]")?.addEventListener("click", async () => { try { await api("/api/assistant/start", {}); } catch {} refreshStatus(); });
+  b.querySelector("[data-install]")?.addEventListener("click", async () => {
+    try { await api("/api/assistant/install-ollama", {}); } catch {} refreshStatus();
+  });
   b.querySelector("[data-dl]")?.addEventListener("click", () => {
     window.open(s.download_url || "https://ollama.com/download", "_blank");   // Workbench opens it in the browser
   });
