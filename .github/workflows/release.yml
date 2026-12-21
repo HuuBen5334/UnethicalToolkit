@@ -155,6 +155,51 @@ jobs:
             if (-not $ok) { Get-Content "$data\$($j.id).err" -Tail 40; throw "$($j.id) did not answer /api/health" }
             Write-Host "$($j.id): healthy"
           }
+      - name: Startup timing (report only)
+        # How long each tool takes from launch to answering /api/health, as the app starts it
+        # (compiled files cached in one folder via PYTHONPYCACHEPREFIX):
+        #   first   = empty compile cache (a tool's first open)
+        #   later   = cache warm (every later open)
+        #   precomp = cache filled by compileall at setup instead (its cost shown as "compile")
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $data = Join-Path $env:RUNNER_TEMP 'WorkbenchData'
+          try { $mp = Get-MpComputerStatus; Write-Host "Defender real-time protection: $($mp.RealTimeProtectionEnabled)" } catch { Write-Host "Defender status: unknown" }
+          foreach ($k in @(Get-ChildItem env: | Where-Object { $_.Name -like 'UV_*' -or $_.Name -in 'VIRTUAL_ENV','PYTHONHOME','PYTHONPATH' })) { Remove-Item "env:$($k.Name)" }
+          $env:WORKBENCH = '1'; $env:WORKBENCH_BIN_DIR = "$data\bin"; $env:PYTHONUNBUFFERED = '1'
+          $env:MEDIA_EXTRACTOR_NO_FFMPEG_DOWNLOAD = '1'
+          function Time-Start($j, $tool, $py, $port) {
+            $env:PORT = "$port"; $env:WORKBENCH_DATA_DIR = "$data\data\$($j.id)"
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $py -ArgumentList @($j.run | Select-Object -Skip 1) -WorkingDirectory $tool -PassThru -NoNewWindow `
+                   -RedirectStandardOutput "$data\t.out" -RedirectStandardError "$data\t.err"
+            $ms = -1
+            while ($sw.Elapsed.TotalSeconds -lt 180 -and -not $p.HasExited) {
+              try { $r = Invoke-WebRequest "http://127.0.0.1:$port/api/health" -TimeoutSec 2; if ($r.StatusCode -eq 200) { $ms = $sw.ElapsedMilliseconds; break } } catch { }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
+            return $ms
+          }
+          $rows = @(); $port = 47720
+          foreach ($m in Get-ChildItem tools\*\tool.json) {
+            $tool = $m.Directory.FullName; $j = Get-Content $m -Raw | ConvertFrom-Json
+            $py = "$data\envs\$($j.id)\Scripts\python.exe"
+            $cache = "$data\pycache-$($j.id)"; $env:PYTHONPYCACHEPREFIX = $cache
+            $first = Time-Start $j $tool $py (++$port)
+            $later1 = Time-Start $j $tool $py (++$port)
+            $later2 = Time-Start $j $tool $py (++$port)
+            $env:PYTHONPYCACHEPREFIX = "$cache-pre"
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $paths = @(& $py -c "import sys; print('\n'.join(p for p in sys.path if p))")
+            & $py -m compileall -q -j 0 $tool @paths | Out-Null
+            $compile = $sw.ElapsedMilliseconds
+            $pre = Time-Start $j $tool $py (++$port)
+            $rows += [pscustomobject]@{ tool = $j.id; first_ms = $first; later_ms = [math]::Min($later1, $later2); compile_ms = $compile; precomp_ms = $pre }
+          }
+          $rows | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 
   mac:
     name: Build Workbench-mac.zip
