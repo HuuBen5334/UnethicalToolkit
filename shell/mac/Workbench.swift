@@ -1569,6 +1569,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         let script = """
         pid="$1"; old="$2"; new="$3"; stage="$4"
         i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done
+        kill -KILL "$pid" 2>/dev/null   # still there after 2 minutes: stuck, so don't leave it running
         prev="$old.previous"
         rm -rf "$prev"
         if mv "$old" "$prev"; then
@@ -1587,7 +1588,9 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         do { try p.run() } catch {
             return tell("The update wasn't installed", "Couldn't start the installer: \(error.localizedDescription)")
         }
-        NSApp.terminate(nil)
+        // Not terminate(nil) here: this runs inside a main-queue block, and while terminate waits
+        // for the tools to stop (.terminateLater), the main queue has to keep running.
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
     }
 
     // ---- downloading with progress
