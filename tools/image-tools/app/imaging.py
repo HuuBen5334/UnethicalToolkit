@@ -145,7 +145,7 @@ def probe(path: Path) -> dict:
     except Image.DecompressionBombError:
         raise ImageError("This image is too large (over 250 megapixels).")
     except (OSError, ValueError, SyntaxError) as e:
-        raise ImageError(f"Not an image this tool can read ({type(e).__name__}).")
+        raise ImageError("Not an image, or a format this tool can't read.")
 
 
 def _rotated(im: Image.Image) -> bool:

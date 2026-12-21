@@ -8,117 +8,130 @@
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
-<header id="toolbar">
-  <div class="group">
-    <button id="addFiles" title="Add images (⌘O)">Add Images…</button>
-    <button id="addFolder" title="Add every image in a folder">Add Folder…</button>
-    <button id="clear" title="Remove all images from the list">Clear</button>
-  </div>
-  <div class="group presets" aria-label="Quick settings">
-    <span class="muted">Quick:</span>
-    <button data-preset="heic">HEIC → JPG</button>
-    <button data-preset="web">Compress for web</button>
-    <button data-preset="email">Small for email</button>
-    <button data-preset="cutout">Remove background</button>
-  </div>
-  <div class="spacer"></div>
-  <span id="msg" role="status"></span>
+<header id="bar">
+  <h1 id="count" aria-live="polite">No images</h1>
+  <button id="addFiles" title="Add images (⌘O)">Add images…</button>
+  <button id="addFolder" title="Add every image in a folder and its subfolders">Add folder…</button>
+  <button id="clear" class="quiet" title="Remove every image from the list (files are not deleted)">Clear list</button>
+  <p id="msg" role="status" aria-live="polite"></p>
 </header>
 
 <main>
-  <section id="listWrap">
+  <section id="files" aria-label="Images">
     <div id="empty">
-      <div class="big">Drop images or folders here</div>
-      <div class="muted">HEIC, JPG, PNG, WebP, AVIF, GIF, TIFF and BMP. Your originals are never changed.</div>
-      <div class="row"><button class="primary" id="emptyAdd">Add Images…</button></div>
+      <h2>Add images to start</h2>
+      <p>Drop images or folders anywhere in this window. HEIC, JPG, PNG, WebP, AVIF, GIF, TIFF and BMP.
+        Results are saved as new files; originals are never changed.</p>
+      <div class="actions">
+        <button class="primary" id="emptyAdd">Add images…</button>
+        <button id="emptyFolder">Add folder…</button>
+      </div>
     </div>
-    <div id="list" hidden></div>
-    <div id="dropHint" hidden><div>Drop to add</div></div>
+    <ul id="list" hidden></ul>
+    <div id="drop" aria-hidden="true">Drop to add</div>
   </section>
 
-  <aside id="panel">
+  <aside id="panel" aria-label="Settings">
     <div class="scroll">
-      <section>
-        <h3><label><input type="checkbox" id="removeBg"> Remove background</label></h3>
-        <div id="bgOpts" class="sub">
-          <div id="model" class="model"></div>
-          <div class="row">
-            <span class="lbl">Fill</span>
-            <label><input type="radio" name="bgFill" value="transparent" checked> Transparent</label>
-            <label><input type="radio" name="bgFill" value="color"> Colour</label>
+      <div class="line preset">
+        <label for="preset">Preset</label>
+        <select id="preset">
+          <option value="">Custom</option>
+          <option value="heic">HEIC → JPG</option>
+          <option value="web">Web (WebP, 1920 px)</option>
+          <option value="email">Email (under 300 KB)</option>
+          <option value="cutout">Cut-out (PNG)</option>
+        </select>
+      </div>
+
+      <section class="group" aria-labelledby="hBg">
+        <label class="toggle"><input type="checkbox" id="removeBg"> <span class="h" id="hBg">Remove background</span></label>
+        <div id="bgOpts" hidden>
+          <div id="model"></div>
+          <div class="line" role="radiogroup" aria-label="Background">
+            <label class="radio"><input type="radio" name="bgFill" value="transparent" checked> Transparent</label>
+            <label class="radio"><input type="radio" name="bgFill" value="color"> Colour</label>
             <input type="color" id="bgColor" value="#ffffff" aria-label="Background colour">
           </div>
-          <label class="row"><input type="checkbox" id="trim"> Crop to the subject</label>
+          <label class="check"><input type="checkbox" id="trim"> Crop to the subject</label>
         </div>
       </section>
 
-      <section>
-        <h3>Size</h3>
-        <div class="row">
+      <section class="group" aria-labelledby="hSize">
+        <h2 id="hSize">Size</h2>
+        <div class="line">
           <select id="resize" aria-label="Resize">
-            <option value="none">Keep original size</option>
-            <option value="fit">Fit inside…</option>
-            <option value="fill">Exact size (crop)…</option>
-            <option value="width">Width…</option>
-            <option value="height">Height…</option>
-            <option value="percent">Percent…</option>
+            <option value="none">Original size</option>
+            <option value="fit">Fit inside</option>
+            <option value="fill">Exact size, cropped</option>
+            <option value="width">Width</option>
+            <option value="height">Height</option>
+            <option value="percent">Percent</option>
           </select>
         </div>
-        <div class="row" id="sizeRow">
-          <label id="wLbl">W <input type="number" id="width" min="1" max="20000" value="1920"></label>
-          <label id="hLbl">H <input type="number" id="height" min="1" max="20000" value="1920"></label>
-          <label id="pLbl"><input type="number" id="percent" min="1" max="1000" value="50"> %</label>
-          <span class="muted" id="pxNote">px</span>
+        <div class="pair" id="sizeRow">
+          <label id="wLbl">W <input type="number" id="width" min="1" max="20000" value="1920" aria-label="Width in pixels"></label>
+          <label id="hLbl">H <input type="number" id="height" min="1" max="20000" value="1920" aria-label="Height in pixels"></label>
+          <label id="pLbl" class="solo"><input type="number" id="percent" min="1" max="1000" value="50" aria-label="Percent"> %</label>
         </div>
-        <label class="row" id="enlargeRow"><input type="checkbox" id="enlarge"> Enlarge smaller images</label>
+        <label class="check" id="enlargeRow"><input type="checkbox" id="enlarge"> Enlarge images smaller than this</label>
       </section>
 
-      <section>
-        <h3>Format</h3>
-        <div class="row"><select id="format" aria-label="Format"><option value="same">Same as original</option></select></div>
-        <div id="lossyOpts">
-          <div class="row">
-            <span class="lbl">Quality</span>
-            <input type="range" id="quality" min="10" max="100" value="82" aria-label="Quality">
-            <span id="qualityVal" class="num">82</span>
+      <section class="group" aria-labelledby="hFormat">
+        <h2 id="hFormat">Format</h2>
+        <div class="line"><select id="format" aria-label="Format"><option value="same">Same as each original</option></select></div>
+        <div class="line" id="qualityRow">
+          <label for="quality" class="muted">Quality</label>
+          <input type="range" id="quality" min="10" max="100" value="82">
+          <output id="qualityVal" for="quality" class="num">82</output>
+        </div>
+        <details id="formatMore">
+          <summary>More <span class="sum" id="formatSum"></span></summary>
+          <div class="body">
+            <label class="check" id="targetRow"><input type="checkbox" id="useTarget">
+              <span>Limit each file to <input type="number" id="targetKb" min="5" max="100000" value="500" aria-label="Size limit in KB"> KB</span></label>
+            <div class="line" id="pngRow">
+              <label for="pngColors" class="muted">PNG colours</label>
+              <select id="pngColors">
+                <option value="0">All, lossless</option>
+                <option value="256">256</option>
+                <option value="128">128</option>
+                <option value="64">64</option>
+              </select>
+            </div>
+            <label class="check"><input type="checkbox" id="strip"> Remove location, camera and date</label>
           </div>
-          <label class="row"><input type="checkbox" id="useTarget"> Under
-            <input type="number" id="targetKb" min="5" max="100000" value="500"> KB each</label>
-        </div>
-        <div class="row" id="pngOpts">
-          <span class="lbl">PNG colours</span>
-          <select id="pngColors" aria-label="PNG colours">
-            <option value="0">All (lossless)</option>
-            <option value="256">256 (much smaller)</option>
-            <option value="128">128</option>
-            <option value="64">64</option>
-          </select>
-        </div>
-        <label class="row"><input type="checkbox" id="strip"> Remove metadata (location, camera, date)</label>
+        </details>
       </section>
 
-      <section>
-        <h3>Save to</h3>
-        <label class="row"><input type="radio" name="dest" value="next" checked> Next to the originals</label>
-        <div class="row">
-          <label><input type="radio" name="dest" value="folder"> Folder</label>
-          <button id="chooseFolder" class="small">Choose…</button>
+      <section class="group" aria-labelledby="hSave">
+        <h2 id="hSave">Save</h2>
+        <label class="radio"><input type="radio" name="dest" value="next" checked> Next to each original</label>
+        <label class="radio"><input type="radio" name="dest" value="folder"> In a folder</label>
+        <div class="line" id="folderRow">
+          <input type="text" id="outDir" placeholder="Folder" spellcheck="false" aria-label="Output folder">
+          <button id="chooseFolder">Choose…</button>
         </div>
-        <input type="text" id="outDir" placeholder="Folder path" spellcheck="false">
-        <div class="row">
-          <span class="lbl">Add to names</span>
-          <input type="text" id="suffix" placeholder="e.g. -small" spellcheck="false">
-        </div>
-        <div class="muted small">Existing files are never replaced: a number is added instead.</div>
+        <details id="saveMore">
+          <summary>File names <span class="sum" id="saveSum"></span></summary>
+          <div class="body">
+            <div class="line">
+              <label for="suffix" class="muted">Add</label>
+              <input type="text" id="suffix" placeholder="-small" spellcheck="false">
+            </div>
+            <p class="hint">Photo.heic becomes <span id="nameExample">Photo.jpg</span>. If that name is taken, a number is added; nothing is overwritten.</p>
+          </div>
+        </details>
       </section>
     </div>
+
     <footer>
-      <div id="progress" hidden><div id="bar"></div></div>
-      <div class="row">
+      <div class="meter" id="progress" hidden><div id="fill"></div></div>
+      <div class="line">
         <button class="primary" id="run" disabled>Process</button>
         <button id="cancel" hidden>Stop</button>
-        <span id="summary" class="muted"></span>
       </div>
+      <p id="status" aria-live="polite"></p>
     </footer>
   </aside>
 </main>
