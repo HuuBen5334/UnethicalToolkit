@@ -7,6 +7,7 @@ your own computer.
 |---|---|
 | **Media Extractor** | Download a video link as MP3 or MP4 (any quality the site offers). **Convert** tab: convert between formats, compress to a target size, trim, extract audio, make GIFs, batch-process whole folders. |
 | **PDF Editor** | Fast PDF viewer (pdf.js) with tabs, search, forms and annotations, plus editing: edit text in place, find & replace, true redaction, OCR, page organizer, merge/split, watermarks, page numbers, passwords, compression, export to Word/images/text. A **Start** tab with recent files and chats, and an **AI Assistant** sidebar that answers questions about the open PDF with a local model (same as Doc Chat). |
+| **Image Tools** | Batch-process photos: convert **HEIC to JPG** or PNG/WebP/AVIF, resize, compress (quality or a target size like "under 300 KB"), remove metadata, and **remove backgrounds** with a local AI model (one-time 224 MB download; images never leave your computer). Originals are never changed. |
 | **Doc Chat** | Ask questions about your own documents and folders with a local AI model (via [Ollama](https://ollama.com)). Nothing is uploaded. |
 
 ## Download
@@ -66,6 +67,7 @@ Extra components, only if you use the feature:
 | Feature | Needs | How |
 |---|---|---|
 | Media Extractor | FFmpeg, Deno | Downloaded automatically on first use |
+| Image Tools (background removal) | BiRefNet model (224 MB) | Downloaded once when you click **Download model** |
 | Doc Chat, PDF Editor's AI Assistant | [Ollama](https://ollama.com/download) + a model (~8 GB) | Install Ollama yourself; the model downloads on first use (shared by both) |
 | PDF OCR (scanned PDFs) | Tesseract | Mac: `brew install tesseract` · Windows: [UB Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki) |
 | PDF compression (best results) | Ghostscript | Mac: `brew install ghostscript` · Windows: [ghostscript.com](https://ghostscript.com/releases/gsdnld.html) |

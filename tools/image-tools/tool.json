@@ -1,0 +1,14 @@
+{
+  "id": "image-tools",
+  "name": "Image Tools",
+  "symbol": "photo.on.rectangle.angled",
+  "order": 40,
+  "python": "3.12",
+  "requirements": "requirements.txt",
+  "run": ["{python}", "-m", "app.server"],
+  "env": { "PORT": "47654" },
+  "url": "http://127.0.0.1:47654/",
+  "health": "http://127.0.0.1:47654/api/health",
+  "opens": ["heic", "heif"],
+  "fileDrops": true
+}

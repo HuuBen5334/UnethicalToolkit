@@ -49,7 +49,7 @@ Postgres, Celery, docker-compose) goes in this repo.
 }
 ```
 
-Ports (fixed, uncommon, never 8080): **doc-chat 47651, media-extractor 47652, pdf-editor 47653**.
+Ports (fixed, uncommon, never 8080): **doc-chat 47651, media-extractor 47652, pdf-editor 47653, image-tools 47654**.
 Tests use 47660–47679.
 
 ## What the shell does (both platforms, same behaviour)
