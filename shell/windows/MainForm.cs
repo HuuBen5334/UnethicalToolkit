@@ -73,6 +73,8 @@ namespace Workbench
             split.Dock = DockStyle.Fill;
             split.FixedPanel = FixedPanel.Panel1;
             split.Panel1.Controls.Add(sidebar);
+            split.Panel1.Controls.Add(UpdatesButton(k));
+            sidebar.BringToFront();   // the list fills what the button leaves
             split.Panel2.Controls.Add(content);
             split.SplitterWidth = Math.Max(1, (int)(1 * k));
             split.BackColor = SystemColors.ControlLight;
@@ -258,6 +260,29 @@ namespace Workbench
         }
 
         // ---------------------------------------------------------------- sidebar
+
+        /// "Check for Updates" under the tool list (the same check as Help > Check for Updates…).
+        private Control UpdatesButton(float k)
+        {
+            var b = new Button
+            {
+                Text = "Check for Updates",
+                Dock = DockStyle.Bottom,
+                Height = (int)(36 * k),
+                FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding((int)(10 * k), 0, 0, 0),
+                BackColor = SystemColors.Control,
+                Font = Font,
+                Cursor = Cursors.Hand,
+                TabStop = false,
+            };
+            b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.MouseOverBackColor = SystemColors.ControlLight;
+            b.Paint += (s, e) => e.Graphics.DrawLine(SystemPens.ControlLight, 0, 0, b.Width, 0);  // a line above it
+            b.Click += (s, e) => updater.Check(userInitiated: true);
+            return b;
+        }
 
         private void BuildSidebar(float k)
         {

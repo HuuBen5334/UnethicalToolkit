@@ -1012,6 +1012,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     let tools: [Tool]
     let table = NSTableView()
     var onSelect: ((Tool) -> Void)?
+    var onCheckForUpdates: (() -> Void)?
 
     init(tools: [Tool]) { self.tools = tools; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError() }
@@ -1031,8 +1032,38 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        view = scroll
+
+        // "Check for Updates" under the tool list (the same check as the Workbench menu's).
+        let updates = NSButton(title: "Check for Updates", target: self, action: #selector(checkForUpdates))
+        updates.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+        updates.imagePosition = .imageLeading
+        updates.isBordered = false
+        updates.contentTintColor = .secondaryLabelColor
+        updates.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        let line = NSBox()
+        line.boxType = .separator
+
+        let root = NSView()
+        for v in [scroll, line, updates] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: root.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: line.topAnchor),
+            line.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            line.bottomAnchor.constraint(equalTo: updates.topAnchor, constant: -6),
+            updates.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            updates.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -10),
+            updates.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
+        ])
+        view = root
     }
+
+    @objc private func checkForUpdates() { onCheckForUpdates?() }
 
     func numberOfRows(in tableView: NSTableView) -> Int { tools.count }
 
@@ -1130,6 +1161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         tools = loadTools()
         sidebar = SidebarController(tools: tools)
         sidebar.onSelect = { [weak self] in self?.select($0) }
+        sidebar.onCheckForUpdates = { [weak self] in self?.updater.check(userInitiated: true) }
         for t in tools { t.onChange = { [weak self, weak t] in if let t { self?.sidebar.refresh(t) } } }
 
         let split = NSSplitViewController()
