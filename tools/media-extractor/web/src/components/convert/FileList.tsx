@@ -24,44 +24,43 @@ interface Props {
   onRemove: (path: string) => void;
   ranges: Record<string, Range>;
   skipped: Set<string>;
+  skipReason: string;
 }
 
-export default function FileList({ files, selected, onSelect, onRemove, ranges, skipped }: Props) {
+export default function FileList({ files, selected, onSelect, onRemove, ranges, skipped, skipReason }: Props) {
   return (
-    <ul className="max-h-72 divide-y divide-zinc-200 overflow-y-auto rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+    <ul className="divide-y divide-line border-y border-line" aria-label="Files">
       {files.map((f) => {
         const r = ranges[f.path];
         const isSel = f.path === selected;
+        const skip = skipped.has(f.path) && !f.error;
         return (
-          <li
-            key={f.path}
-            className={`flex items-center gap-2 px-3 py-2 ${isSel ? "bg-blue-50 dark:bg-blue-950/40" : ""} ${
-              skipped.has(f.path) ? "opacity-50" : ""
-            }`}
-          >
+          <li key={f.path} className={`flex items-center gap-2 py-1 pr-1 pl-2 ${isSel ? "bg-accent-wash" : ""}`}>
             <button
               type="button"
               onClick={() => onSelect(f.path)}
               aria-pressed={isSel}
+              aria-label={f.error ? `${f.name}: ${f.error}` : `Preview ${f.name}`}
               disabled={Boolean(f.error)}
-              className="min-w-0 flex-1 text-left disabled:cursor-default"
+              className="min-w-0 flex-1 rounded-1 py-1 text-left disabled:cursor-default"
               title={f.path}
             >
-              <div className="truncate text-sm font-medium">{f.name}</div>
-              <div className="truncate text-xs text-zinc-500">
-                {f.error ? <span className="text-red-600 dark:text-red-400">{f.error}</span> : describe(f)}
-              </div>
+              <span className={`block truncate font-semibold ${skip || f.error ? "text-ink-2" : ""}`}>{f.name}</span>
+              <span className="block truncate text-s text-ink-3 tabular-nums">
+                {f.error ? <span className="text-danger">{f.error}</span> : describe(f)}
+                {skip && <span> · Skipped: {skipReason}</span>}
+              </span>
             </button>
             {r && (r.start != null || r.end != null) && (
-              <span className="flex-none rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              <span className="flex-none font-mono text-s text-ink-2 tabular-nums" title="Selected part">
                 {formatTime(r.start ?? 0)}–{r.end != null ? formatTime(r.end) : "end"}
               </span>
             )}
             <button
               type="button"
               onClick={() => onRemove(f.path)}
-              aria-label={`Remove ${f.name}`}
-              className="flex-none rounded px-1.5 text-lg leading-none text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+              aria-label={`Remove ${f.name} from the list`}
+              className="btn-quiet flex-none text-l"
             >
               ×
             </button>

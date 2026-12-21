@@ -1,43 +1,48 @@
 import { useState } from "react";
 import { formatBytes, formatEta, type ConvJob } from "../../lib/converter";
 import { workbench } from "../../lib/workbench";
-import { smallBtnCls } from "./ui";
-
-const STATUS_STYLE: Record<ConvJob["status"], string> = {
-  queued: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
-  running: "bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300",
-  done: "bg-green-50 text-green-700 dark:bg-green-950/60 dark:text-green-300",
-  error: "bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300",
-  cancelled: "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
-};
+import { Meter } from "./ui";
 
 export const isActiveJob = (j: ConvJob) => j.status === "queued" || j.status === "running";
 
-function sizeChange(job: ConvJob): string {
-  if (job.output_size == null || !job.input_size) return "";
+/** "−42%" when smaller, "+8%" when larger. */
+function sizeChange(job: ConvJob): { text: string; smaller: boolean } | null {
+  if (job.output_size == null || !job.input_size) return null;
   const pct = Math.round((job.output_size / job.input_size - 1) * 100);
-  return pct === 0 ? "same size" : `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`;
+  if (pct === 0) return { text: "same size", smaller: false };
+  return { text: `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`, smaller: pct < 0 };
 }
+
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 function JobRow({ job, onCancel }: { job: ConvJob; onCancel: (id: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const active = isActiveJob(job);
+  const change = sizeChange(job);
+  const rate = [job.speed != null ? `${job.speed.toFixed(1)}×` : "", job.eta != null ? `${formatEta(job.eta)} left` : ""]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <li className="space-y-2 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium" title={job.input}>
+    <li className="flex flex-col gap-1.5 py-3">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-semibold" title={job.input}>
             {job.name}
           </div>
-          <div className="truncate text-xs text-zinc-500">{job.label}</div>
+          <div className="truncate text-s text-ink-3">{job.label}</div>
         </div>
-        <div className="flex flex-none items-center gap-1.5">
-          <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${STATUS_STYLE[job.status]}`}>{job.status}</span>
-          {active && (
+
+        {active && (
+          <>
+            <span className="flex-none text-s text-ink-3 tabular-nums" aria-live="polite">
+              {job.status === "queued" ? "Waiting" : `${Math.round(job.progress)}%`}
+            </span>
             <button
               type="button"
-              className={smallBtnCls}
+              className="btn-quiet flex-none"
               disabled={busy}
+              aria-label={`Cancel ${job.name}`}
               onClick={async () => {
                 setBusy(true);
                 await onCancel(job.id).finally(() => setBusy(false));
@@ -45,47 +50,42 @@ function JobRow({ job, onCancel }: { job: ConvJob; onCancel: (id: string) => Pro
             >
               Cancel
             </button>
-          )}
-        </div>
+          </>
+        )}
+        {job.status === "done" && change && (
+          <span
+            className={`flex-none text-s tabular-nums ${change.smaller ? "font-semibold text-ink-1" : "text-ink-3"}`}
+            title={`${formatBytes(job.input_size)} → ${formatBytes(job.output_size)}`}
+          >
+            {formatBytes(job.output_size)} · {change.text}
+          </span>
+        )}
+        {job.status === "error" && <span className="flex-none text-s text-danger">Failed</span>}
+        {job.status === "cancelled" && <span className="flex-none text-s text-ink-3">Cancelled</span>}
       </div>
 
       {active && (
-        <div>
-          <div className="h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
-            <div
-              className="h-full rounded-full bg-blue-600 transition-[width] duration-300"
-              style={{ width: `${Math.min(100, Math.max(0, job.progress))}%` }}
-            />
-          </div>
-          <div className="mt-1 flex justify-between gap-2 text-xs text-zinc-500">
-            <span>
-              {job.status === "queued" ? "Waiting…" : `${job.stage ?? "Encoding"} · ${Math.round(job.progress)}%`}
-            </span>
-            <span className="tabular-nums">
-              {[job.speed != null ? `${job.speed.toFixed(1)}×` : "", job.eta != null ? `${formatEta(job.eta)} left` : ""]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-          </div>
-        </div>
+        <>
+          <Meter value={job.status === "queued" ? 0 : job.progress} label={`Converting ${job.name}`} />
+          {job.status === "running" && (
+            <div className="flex justify-between gap-2 text-s text-ink-3 tabular-nums">
+              <span>{job.stage ?? "Encoding"}</span>
+              <span>{rate}</span>
+            </div>
+          )}
+        </>
       )}
 
-      {job.note && <p className="text-xs text-amber-700 dark:text-amber-300">{job.note}</p>}
-      {job.status === "error" && <p className="text-sm text-red-600 dark:text-red-400">{job.error}</p>}
+      {job.note && <p className="text-s text-warn">{job.note}</p>}
+      {job.status === "error" && <p className="text-s text-danger">{job.error}</p>}
 
       {job.status === "done" && job.output && (
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0 text-xs text-zinc-500">
-            <div className="font-medium text-zinc-700 dark:text-zinc-300">
-              {formatBytes(job.output_size)}
-              {sizeChange(job) && <span className="ml-1 font-normal text-zinc-500">({sizeChange(job)} vs {formatBytes(job.input_size)})</span>}
-            </div>
-            <div className="truncate font-mono" title={job.output}>
-              {job.output}
-            </div>
-          </div>
+        <div className="flex items-center gap-2 text-s text-ink-3">
+          <span className="min-w-0 truncate" title={job.output}>
+            Saved as {baseName(job.output)}
+          </span>
           {workbench && (
-            <button type="button" className={smallBtnCls} onClick={() => workbench?.reveal(job.output!)}>
+            <button type="button" className="link flex-none" onClick={() => workbench?.reveal(job.output!)}>
               Show in folder
             </button>
           )}
@@ -102,26 +102,26 @@ interface Props {
 }
 
 export default function ConvertQueue({ jobs, onCancel, onClear }: Props) {
+  if (jobs.length === 0) return null;
   const finished = jobs.some((j) => !isActiveJob(j));
+  const running = jobs.filter(isActiveJob).length;
   return (
-    <section className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Queue</h2>
+    <section aria-labelledby="queue-h" className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id="queue-h" className="text-m font-semibold">
+          Queue{running > 0 && <span className="font-normal text-ink-3"> · {running} in progress</span>}
+        </h2>
         {finished && (
-          <button type="button" onClick={onClear} className="text-xs text-blue-600 hover:underline dark:text-blue-400">
+          <button type="button" onClick={onClear} className="btn-quiet">
             Clear finished
           </button>
         )}
       </div>
-      {jobs.length === 0 ? (
-        <p className="text-sm text-zinc-500">No conversions yet.</p>
-      ) : (
-        <ul className="space-y-2">
-          {jobs.map((j) => (
-            <JobRow key={j.id} job={j} onCancel={onCancel} />
-          ))}
-        </ul>
-      )}
+      <ul className="divide-y divide-line border-y border-line">
+        {jobs.map((j) => (
+          <JobRow key={j.id} job={j} onCancel={onCancel} />
+        ))}
+      </ul>
     </section>
   );
 }

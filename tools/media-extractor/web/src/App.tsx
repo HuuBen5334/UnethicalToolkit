@@ -86,42 +86,38 @@ export default function App() {
   const converting = route === "/convert";
 
   return (
-    <div className="min-h-screen bg-zinc-50 px-4 py-10 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div className="flex min-h-screen flex-col wide:h-screen">
       {wbDragging && <DropOverlay />}
-      <div className={`mx-auto space-y-6 ${converting ? "max-w-3xl" : "max-w-xl"}`}>
-        <header>
-          <button type="button" onClick={() => navigate("/")} className="text-left">
-            <h1 className="text-2xl font-bold tracking-tight">Media Extractor</h1>
-          </button>
-          <p className="text-sm text-zinc-500">
-            {converting
-              ? "Convert, compress, trim, extract audio or make GIFs from files on this computer."
-              : "Download a video link as MP3 audio or MP4 video."}
-          </p>
-        </header>
+      <header className="flex flex-none items-center gap-4 border-b border-line px-4 py-2">
+        <h1 className="text-l font-semibold">Media Extractor</h1>
+        <Tabs route={route} />
+      </header>
 
-        {!converting && (
-          <main className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-            <Tabs route="/" />
+      {!converting && (
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex max-w-copy flex-col gap-8 px-4 py-6 wide:px-6">
             <DownloadForm onCreated={onCreated} />
-          </main>
-        )}
+            <section aria-labelledby="downloads-h" className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 id="downloads-h" className="text-m font-semibold">
+                  Downloads
+                </h2>
+                <p className="text-s text-ink-3">Files are kept for a day</p>
+              </div>
+              {loadError ? (
+                <p role="alert" className="text-danger">
+                  Couldn't load your downloads: {loadError}
+                </p>
+              ) : (
+                <JobList jobs={jobs} />
+              )}
+            </section>
+          </div>
+        </main>
+      )}
 
-        {/* Stays mounted across tab switches so its file list and queue survive. */}
-        <ConvertTab route={route} />
-
-        {route === "/" && (
-          <section className="space-y-3">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">Downloads</h2>
-            {loadError ? (
-              <p className="text-sm text-red-600 dark:text-red-400">{loadError}</p>
-            ) : (
-              <JobList jobs={jobs} />
-            )}
-            <p className="text-xs text-zinc-500">Finished files are kept for a day: use Download to save a copy.</p>
-          </section>
-        )}
-      </div>
+      {/* Stays mounted across tab switches so its file list and queue survive. */}
+      <ConvertTab route={route} />
     </div>
   );
 }

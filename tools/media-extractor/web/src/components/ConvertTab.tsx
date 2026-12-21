@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import {
   CONVERTER_URL,
   converter,
+  formatBytes,
   MEDIA_EXTS,
   subscribeInbox,
   type ConvJob,
@@ -17,10 +18,9 @@ import type { Route } from "../lib/router";
 import { workbench } from "../lib/workbench";
 import ConvertQueue, { isActiveJob } from "./convert/ConvertQueue";
 import FileList, { type Range } from "./convert/FileList";
-import OpOptions, { buildOptions, DEFAULT_OPTS, fileFits, needsOf, type OptState } from "./convert/OpOptions";
+import OpOptions, { actionLabel, buildOptions, DEFAULT_OPTS, fileFits, needsOf, type OptState } from "./convert/OpOptions";
 import Preview, { rangeError } from "./convert/Preview";
-import { btnCls, Check, DropOverlay, Field, Select } from "./convert/ui";
-import Tabs from "./Tabs";
+import { Check, DropOverlay, Radios, Section } from "./convert/ui";
 
 const POLL_MS = 500;
 const HEALTH_RETRY_MS = 5000;
@@ -161,7 +161,7 @@ export default function ConvertTab({ route }: { route: Route }) {
     setAdding(label);
     try {
       const { files } = await work();
-      if (!files.length) setError("No media files found.");
+      if (!files.length) setError("No video or audio files found there.");
       addInfos(files);
     } catch (e) {
       setError((e as Error).message);
@@ -242,7 +242,7 @@ export default function ConvertTab({ route }: { route: Route }) {
       depth = 0;
       setDragging(false);
       if (ok) uploadFiles(Array.from(e.dataTransfer?.files ?? []));
-      else setError("Media Extractor isn't ready yet.");
+      else setError("The converter isn't ready yet. Try again in a moment.");
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragleave", leave);
@@ -319,7 +319,7 @@ export default function ConvertTab({ route }: { route: Route }) {
       });
       if (long.length) return setError(`GIFs are limited to 60 s. Set a start and end for: ${long.map((f) => f.name).join(", ")}.`);
     }
-    if (output !== "same" && !outputDir) return setError("Choose an output folder.");
+    if (output !== "same" && !outputDir) return setError("Choose a folder to save to.");
 
     const specs: JobSpec[] = eligible.map((f) => ({
       input: f.path,
@@ -359,164 +359,219 @@ export default function ConvertTab({ route }: { route: Route }) {
   }
 
   const selectedFile = files.find((f) => f.path === selected) ?? null;
+  const totalSize = files.reduce((n, f) => n + (f.size || 0), 0);
+  const skipReason = need === "video" ? "no video" : need === "audio" ? "no audio" : "can't be read";
+  const unreadable = files.filter((f) => f.error).length;
+  const unfit = skipped.size - unreadable;
+  const skippedNote = [
+    unfit > 0 ? `${unfit === 1 ? "1 file" : `${unfit} files`} skipped: ${skipReason}` : "",
+    unreadable > 0 ? `${unreadable === 1 ? "1 file" : `${unreadable} files`} can't be read` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const encoderName = h?.encoder ? (ENCODER_NAMES[h.encoder] ?? h.encoder) : null;
+
+  // Why Start is disabled, in words (shown under the button).
+  const blocked = !ok
+    ? "Waiting for the converter…"
+    : files.length === 0
+      ? "Add files to start."
+      : eligible.length === 0
+        ? need === "video"
+          ? "None of these files has video."
+          : need === "audio"
+            ? "None of these files has audio."
+            : "None of these files can be read."
+        : null;
+
+  const notice =
+    health.state === "checking" ? (
+      <p className="flex items-center gap-2 text-ink-2">
+        <span className="spinner" aria-hidden="true" /> Starting the converter…
+      </p>
+    ) : health.state === "down" ? (
+      <p className="text-danger">
+        The converter isn't answering{CONVERTER_URL && ` at ${CONVERTER_URL}`}.{" "}
+        <button type="button" onClick={checkHealth} className="link">
+          Try again
+        </button>
+      </p>
+    ) : h && ffState === "downloading" ? (
+      <div className="flex flex-col gap-2">
+        <p className="text-ink-2">
+          Getting the video tools ready (first launch only)
+          {h.ffmpeg_progress != null ? ` · ${Math.round(h.ffmpeg_progress)}%` : "…"}
+        </p>
+        {h.ffmpeg_progress != null && (
+          <div className="meter max-w-copy" role="progressbar" aria-label="Downloading ffmpeg" aria-valuenow={Math.round(h.ffmpeg_progress)}>
+            <span style={{ width: `${h.ffmpeg_progress}%` }} />
+          </div>
+        )}
+      </div>
+    ) : h && (ffState === "error" || ffState === "missing") ? (
+      <p className="text-danger">
+        {h.ffmpeg_message ?? "The video tools (ffmpeg) aren't available."}{" "}
+        <button type="button" onClick={retryFfmpeg} className="link">
+          Try again
+        </button>
+      </p>
+    ) : null;
+
+  const saveHint = (dir: string | null) => (dir ? <span title={dir}>{dir}</span> : undefined);
 
   return (
-    <div hidden={!visible} className="space-y-6">
+    <main hidden={!visible} className="min-h-0 flex-1 wide:flex">
       {dragging && <DropOverlay />}
-      <main className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-        <Tabs route={route} />
 
-        <div className="space-y-5">
-          <p className="text-xs text-zinc-500" role="status">
-            {health.state === "checking" && "Connecting to the converter…"}
-            {health.state === "down" && (
-              <>
-                <span className="text-red-600 dark:text-red-400">Media Extractor's server isn't answering</span>
-                {CONVERTER_URL && ` (${CONVERTER_URL})`}.{" "}
-                <button type="button" onClick={checkHealth} className="text-blue-600 hover:underline dark:text-blue-400">
-                  Retry
-                </button>
-              </>
-            )}
-            {h && ffState === "downloading" && (
-              <span className="inline-flex items-center gap-2">
-                <span className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" />
-                Downloading ffmpeg (first launch only)
-                {h.ffmpeg_progress != null ? `… ${Math.round(h.ffmpeg_progress)}%` : "…"}
-              </span>
-            )}
-            {h && (ffState === "error" || ffState === "missing") && (
-              <>
-                <span className="text-red-600 dark:text-red-400">{h.ffmpeg_message ?? "ffmpeg isn't available."}</span>{" "}
-                <button type="button" onClick={retryFfmpeg} className="text-blue-600 hover:underline dark:text-blue-400">
-                  Retry
-                </button>
-              </>
-            )}
-            {h &&
-              ok &&
-              `ffmpeg ${h.ffmpeg ?? ""} · ${
-                h.hardware
-                  ? `hardware encoding (${ENCODER_NAMES[h.encoder ?? ""] ?? h.encoder ?? "available"})`
-                  : "software encoding only"
-              }`}
-          </p>
+      {/* Files, preview, queue */}
+      <div className="min-w-0 flex-1 px-4 py-4 wide:overflow-y-auto wide:px-6">
+        <div className="flex max-w-page flex-col gap-6">
+        {notice && <div role="status">{notice}</div>}
 
-          {/* Add */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={btnCls} onClick={addFilesDialog} disabled={!ok || Boolean(adding)}>
-              Add files…
-            </button>
-            {workbench && (
-              <>
-                <button type="button" className={btnCls} onClick={addFolderDialog} disabled={!ok || Boolean(adding)}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {files.length > 0 && (
+            <h2 className="mr-2 text-l font-semibold tabular-nums">
+              {files.length === 1 ? "1 file" : `${files.length} files`}
+              <span className="font-normal text-ink-3"> · {formatBytes(totalSize)}</span>
+            </h2>
+          )}
+          {files.length > 0 && (
+            <>
+              <button type="button" className="btn" onClick={addFilesDialog} disabled={!ok || Boolean(adding)}>
+                Add files…
+              </button>
+              {workbench && (
+                <button type="button" className="btn" onClick={addFolderDialog} disabled={!ok || Boolean(adding)}>
                   Add folder…
                 </button>
+              )}
+              {workbench && (
                 <Check checked={recursive} onChange={setRecursive}>
                   Include subfolders
                 </Check>
-              </>
-            )}
-            {!workbench && <span className="text-xs text-zinc-500">or drop files here</span>}
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              accept={MEDIA_EXTS.map((e) => "." + e).join(",")}
-              onChange={onFileInput}
-              className="hidden"
-              tabIndex={-1}
-            />
-            {adding && <span className="text-xs text-zinc-500">{adding}</span>}
-            {files.length > 0 && (
-              <button
-                type="button"
-                onClick={clearFiles}
-                className="ml-auto text-xs text-blue-600 hover:underline dark:text-blue-400"
-              >
-                Clear list
-              </button>
-            )}
-          </div>
-
-          {files.length > 0 && (
-            <div className="grid gap-4 md:grid-cols-2">
-              <FileList
-                files={files}
-                selected={selected}
-                onSelect={setSelected}
-                onRemove={removeFile}
-                ranges={ranges}
-                skipped={skipped}
-              />
-              {selectedFile ? (
-                <Preview
-                  key={selectedFile.path}
-                  file={selectedFile}
-                  range={ranges[selectedFile.path] ?? { start: null, end: null }}
-                  onRange={(r) => setRanges((prev) => ({ ...prev, [selectedFile.path]: r }))}
-                />
-              ) : (
-                <div />
               )}
-            </div>
+            </>
           )}
-
-          <OpOptions op={op} setOp={setOp} opts={opts} setOpts={setOpts} presets={presets} hardware={hardware} />
-
-          <div className="flex flex-wrap items-end gap-3">
-            <Field
-              label="Save to"
-              hint={
-                output === "same" && allUploaded
-                  ? "Uploaded files are saved to Downloads."
-                  : output === "custom"
-                    ? customDir
-                    : output === "downloads"
-                      ? (downloadsDir ?? undefined)
-                      : undefined
-              }
-            >
-              <Select
-                value={output}
-                onChange={chooseOutput}
-                options={[
-                  { value: "same", label: "Same folder as original" },
-                  ...(downloadsDir ? [{ value: "downloads" as const, label: "Downloads" }] : []),
-                  ...(workbench ? [{ value: "custom" as const, label: customDir ? `Choose… (${baseName(customDir)})` : "Choose…" }] : []),
-                ]}
-              />
-            </Field>
-            {output === "custom" && workbench && (
-              <button type="button" className={btnCls} onClick={() => chooseOutput("custom")}>
-                Change…
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={start}
-              disabled={!ok || starting || eligible.length === 0}
-              className="ml-auto rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {starting ? "Starting…" : eligible.length > 1 ? `Start (${eligible.length} files)` : "Start"}
+          {adding && (
+            <span className="flex items-center gap-2 text-s text-ink-3" role="status">
+              <span className="spinner" aria-hidden="true" /> {adding}
+            </span>
+          )}
+          {files.length > 0 && (
+            <button type="button" onClick={clearFiles} className="btn-quiet ml-auto">
+              Clear list
             </button>
-          </div>
-
-          {skipped.size > 0 && files.length > 0 && (
-            <p className="text-xs text-zinc-500">
-              {skipped.size} file{skipped.size > 1 ? "s" : ""} skipped for this operation (
-              {need === "video" ? "no video" : need === "audio" ? "no audio" : "unreadable"}).
-            </p>
-          )}
-          {error && (
-            <p className="text-sm text-red-600 dark:text-red-400" role="alert">
-              {error}
-            </p>
           )}
         </div>
-      </main>
 
-      <ConvertQueue jobs={jobs} onCancel={cancel} onClear={clearFinished} />
-    </div>
+        {files.length === 0 ? (
+          <div className="flex max-w-copy flex-col items-start gap-3 py-6">
+            <h2 className="text-xl font-semibold">Add video or audio files</h2>
+            <p className="text-ink-2">
+              Convert, compress, trim, pull out the audio or make a GIF. {workbench ? "Drop files on this window, or choose them." : "Drop files on this page, or choose them."}
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className="btn-primary" onClick={addFilesDialog} disabled={!ok || Boolean(adding)}>
+                Add files…
+              </button>
+              {workbench && (
+                <button type="button" className="btn" onClick={addFolderDialog} disabled={!ok || Boolean(adding)}>
+                  Add folder…
+                </button>
+              )}
+              {workbench && (
+                <Check checked={recursive} onChange={setRecursive}>
+                  Include subfolders
+                </Check>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-6">
+            <FileList
+              files={files}
+              selected={selected}
+              onSelect={setSelected}
+              onRemove={removeFile}
+              ranges={ranges}
+              skipped={skipped}
+              skipReason={skipReason}
+            />
+            {selectedFile && (
+              <Preview
+                key={selectedFile.path}
+                file={selectedFile}
+                range={ranges[selectedFile.path] ?? { start: null, end: null }}
+                onRange={(r) => setRanges((prev) => ({ ...prev, [selectedFile.path]: r }))}
+              />
+            )}
+          </div>
+        )}
+
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept={MEDIA_EXTS.map((e) => "." + e).join(",")}
+          onChange={onFileInput}
+          className="hidden"
+          tabIndex={-1}
+        />
+
+        <ConvertQueue jobs={jobs} onCancel={cancel} onClear={clearFinished} />
+        </div>
+      </div>
+
+      {/* Settings */}
+      <aside
+        aria-label="Settings"
+        className="flex flex-col border-t border-line bg-surface wide:w-panel wide:flex-none wide:border-t-0 wide:border-l"
+      >
+        <div className="min-h-0 flex-1 wide:overflow-y-auto">
+          <Section title="What to do">
+            <OpOptions op={op} setOp={setOp} opts={opts} setOpts={setOpts} presets={presets} hardware={hardware} encoderName={encoderName} />
+          </Section>
+          <Section title="Save">
+            <Radios
+              label="Save to"
+              value={output}
+              onChange={chooseOutput}
+              options={[
+                {
+                  value: "same",
+                  label: "Next to each original",
+                  hint: allUploaded ? "Added from the browser, so these go to Downloads." : undefined,
+                },
+                ...(downloadsDir ? [{ value: "downloads" as const, label: "Downloads", hint: saveHint(downloadsDir) }] : []),
+                ...(workbench
+                  ? [{ value: "custom" as const, label: customDir ? `In ${baseName(customDir)}` : "In a folder…", hint: saveHint(customDir) }]
+                  : []),
+              ]}
+            />
+            {output === "custom" && workbench && customDir && (
+              <button type="button" className="btn self-start" onClick={() => chooseOutput("custom")}>
+                Choose another folder…
+              </button>
+            )}
+          </Section>
+        </div>
+
+        <div className="sticky bottom-0 flex flex-none flex-col gap-2 border-t border-line bg-surface px-4 py-3">
+          <button type="button" onClick={start} disabled={Boolean(blocked) || starting} className="btn-primary h-8 w-full">
+            {starting && <span className="spinner" aria-hidden="true" />}
+            {starting ? "Starting…" : actionLabel(op, eligible.length)}
+          </button>
+          <div aria-live="polite" className="flex flex-col gap-1 text-s">
+            {blocked && <p className="text-ink-3">{blocked}</p>}
+            {!blocked && skippedNote && <p className="text-ink-3">{skippedNote}</p>}
+            {error && (
+              <p role="alert" className="text-danger">
+                {error}
+              </p>
+            )}
+          </div>
+        </div>
+      </aside>
+    </main>
   );
 }

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { converter, formatTime, type FileInfo } from "../../lib/converter";
 import type { Range } from "./FileList";
-import { smallBtnCls, TimeInput } from "./ui";
+import { TimeInput } from "./ui";
 
 interface Props {
   file: FileInfo;
@@ -35,10 +35,10 @@ export default function Preview({ file, range, onRange }: Props) {
       : null;
 
   return (
-    <div className="space-y-2">
+    <div className="flex max-w-copy flex-col gap-3">
       {failed ? (
-        <p className="rounded-lg bg-zinc-100 p-4 text-sm text-zinc-500 dark:bg-zinc-800">
-          This format can't be previewed here. Times can still be typed below.
+        <p className="rounded-2 bg-sunken p-4 text-ink-2">
+          This format can't be played here. You can still type start and end times.
         </p>
       ) : isVideo ? (
         <video
@@ -48,50 +48,56 @@ export default function Preview({ file, range, onRange }: Props) {
           controls
           preload="metadata"
           playsInline
+          aria-label={`Preview of ${file.name}`}
           onError={() => setFailed(true)}
-          className="max-h-72 w-full rounded-lg bg-black"
+          className="aspect-video w-full rounded-2 bg-media object-contain"
         />
       ) : (
-        <audio key={file.token} ref={ref} src={src} controls preload="metadata" onError={() => setFailed(true)} className="w-full" />
+        <audio
+          key={file.token}
+          ref={ref}
+          src={src}
+          controls
+          preload="metadata"
+          aria-label={`Preview of ${file.name}`}
+          onError={() => setFailed(true)}
+          className="w-full"
+        />
       )}
 
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Start</span>
-        <TimeInput
-          ariaLabel="Start time"
-          value={range.start}
-          placeholder="0:00"
-          onCommit={(v) => onRange({ ...range, start: v })}
-        />
-        <button type="button" className={smallBtnCls} disabled={failed} onClick={() => onRange({ ...range, start: now() })}>
-          Set start
-        </button>
-        <span className="ml-2 text-xs font-medium text-zinc-600 dark:text-zinc-400">End</span>
-        <TimeInput
-          ariaLabel="End time"
-          value={range.end}
-          placeholder={file.duration ? formatTime(Math.round(file.duration * 100) / 100) : "end"}
-          onCommit={(v) => onRange({ ...range, end: v })}
-        />
-        <button type="button" className={smallBtnCls} disabled={failed} onClick={() => onRange({ ...range, end: now() })}>
-          Set end
-        </button>
+      <fieldset className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        <legend className="mb-1 text-s text-ink-2">Use only part of this file (optional)</legend>
+        <div className="flex items-center gap-1">
+          <TimeInput ariaLabel="Start time" value={range.start} placeholder="0:00" onCommit={(v) => onRange({ ...range, start: v })} />
+          <button type="button" className="btn-quiet" disabled={failed} onClick={() => onRange({ ...range, start: now() })}>
+            Set start here
+          </button>
+        </div>
+        <div className="flex items-center gap-1">
+          <TimeInput
+            ariaLabel="End time"
+            value={range.end}
+            placeholder={file.duration ? formatTime(Math.round(file.duration * 100) / 100) : "end"}
+            onCommit={(v) => onRange({ ...range, end: v })}
+          />
+          <button type="button" className="btn-quiet" disabled={failed} onClick={() => onRange({ ...range, end: now() })}>
+            Set end here
+          </button>
+        </div>
         {(range.start != null || range.end != null) && (
-          <>
-            <button type="button" className={smallBtnCls} disabled={failed} onClick={() => seek(range.start ?? 0)}>
-              Go to start
+          <div className="flex items-center gap-1">
+            <button type="button" className="btn-quiet" disabled={failed} onClick={() => seek(range.start ?? 0)}>
+              Play from start
             </button>
-            <button type="button" className={smallBtnCls} onClick={() => onRange({ start: null, end: null })}>
-              Clear
+            <button type="button" className="btn-quiet" onClick={() => onRange({ start: null, end: null })}>
+              Use whole file
             </button>
-          </>
+          </div>
         )}
-      </div>
-      {invalid ? (
-        <p className="text-xs text-red-600 dark:text-red-400">{invalid}</p>
-      ) : (
-        length != null && <p className="text-xs text-zinc-500">Selection: {formatTime(Math.round(length * 100) / 100)}</p>
-      )}
+      </fieldset>
+      <p aria-live="polite" className={`text-s tabular-nums ${invalid ? "text-danger" : "text-ink-3"}`}>
+        {invalid ?? (length != null ? `Selected: ${formatTime(Math.round(length * 100) / 100)}` : "")}
+      </p>
     </div>
   );
 }

@@ -1,5 +1,280 @@
 @import "tailwindcss";
 
+/* Design tokens. Components use only these (tests/test_static.py checks):
+   Tailwind's default palette, type scale, radii, shadows and breakpoints are
+   switched off, so a class outside this list produces no CSS and fails the test. */
+
 :root {
+  /* light */
+  --canvas: #ffffff;
+  --surface: #f6f6f5;
+  --sunken: #ececea;
+  --field: #ffffff;
+  --ink-1: #1b1b1a;
+  --ink-2: #5c5c58;
+  --ink-3: #86868a;
+  --line: rgb(0 0 0 / 0.09);
+  --line-ctl: rgb(0 0 0 / 0.2);
+  --hover: rgb(0 0 0 / 0.045);
+  --accent: #0b62cf;
+  --accent-hover: #0954b4;
+  --accent-on: #ffffff;
+  --accent-ink: #0b5bc2;
+  --accent-wash: rgb(11 98 207 / 0.1);
+  --danger: #b42318;
+  --warn: #8a5a00;
+  --media: #000000;
+  --dur: 120ms;
+  --hair: 1px;
+  --ring: 2px;
   color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Not an inversion: surfaces step up in lightness, borders are quieter,
+       the accent is less saturated, links get a lighter ink. */
+    --canvas: #1b1b1d;
+    --surface: #222225;
+    --sunken: #141416;
+    --field: #2a2a2e;
+    --ink-1: #ececef;
+    --ink-2: #a6a6ad;
+    --ink-3: #76767d;
+    --line: rgb(255 255 255 / 0.07);
+    --line-ctl: rgb(255 255 255 / 0.16);
+    --hover: rgb(255 255 255 / 0.05);
+    --accent: #2f6bd6;
+    --accent-hover: #3d78e2;
+    --accent-on: #ffffff;
+    --accent-ink: #84b2ff;
+    --accent-wash: rgb(80 140 255 / 0.14);
+    --danger: #ff8077;
+    --warn: #e5b45a;
+    --media: #000000;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+}
+
+@theme {
+  --color-*: initial;
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-field: var(--field);
+  --color-ink-1: var(--ink-1);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-ctl: var(--line-ctl);
+  --color-hover: var(--hover);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-on: var(--accent-on);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-wash: var(--accent-wash);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn);
+  --color-media: var(--media);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --font-*: initial;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* type: 11 / 12 / 13 (body) / 15 / 20 (the one display size) */
+  --text-*: initial;
+  --text-xs: 0.6875rem;
+  --text-xs--line-height: 1.4;
+  --text-s: 0.75rem;
+  --text-s--line-height: 1.4;
+  --text-m: 0.8125rem;
+  --text-m--line-height: 1.4;
+  --text-l: 0.9375rem;
+  --text-l--line-height: 1.3;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.25;
+
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-semibold: 600;
+
+  --radius-*: initial;
+  --radius-1: 0.25rem;
+  --radius-2: 0.375rem;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --blur-*: initial;
+
+  /* one layout breakpoint: below it, the Convert panel stacks under the files */
+  --breakpoint-*: initial;
+  --breakpoint-wide: 46rem;
+
+  /* named widths (w-*, max-w-*) */
+  --container-*: initial;
+  --container-copy: 36rem;
+  --container-panel: 20rem;
+  --container-page: 72rem;
+  --container-thumb: 6rem;
+  --container-time: 5.5rem;
+  --container-num: 4.5rem;
+
+  --default-transition-duration: var(--dur);
+
+  --animate-*: initial;
+  --animate-spin: spin 0.9s linear infinite;
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+@layer base {
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink-1);
+    font-family: var(--font-sans);
+    font-size: var(--text-m);
+    line-height: var(--text-m--line-height);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: var(--ring) solid var(--color-accent);
+    outline-offset: var(--hair);
+  }
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"] {
+    accent-color: var(--color-accent);
+  }
+  summary {
+    cursor: default;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@layer components {
+  /* Text fields and selects: one height, one border. */
+  .ctl {
+    height: --spacing(7);
+    min-width: 0;
+    padding-inline: --spacing(2);
+    border: var(--hair) solid var(--color-line-ctl);
+    border-radius: var(--radius-2);
+    background: var(--color-field);
+    color: var(--color-ink-1);
+    font-size: var(--text-m);
+  }
+  .ctl:disabled {
+    opacity: 0.5;
+  }
+  .ctl[aria-invalid="true"] {
+    border-color: var(--color-danger);
+  }
+
+  /* Buttons: one primary per view; everything else is plain or quiet. */
+  .btn,
+  .btn-primary,
+  .btn-quiet {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: --spacing(2);
+    height: --spacing(7);
+    padding-inline: --spacing(3);
+    border-radius: var(--radius-2);
+    font-size: var(--text-m);
+    white-space: nowrap;
+    transition: background-color var(--dur), color var(--dur);
+  }
+  .btn {
+    border: var(--hair) solid var(--color-line-ctl);
+    background: var(--color-field);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--color-hover);
+  }
+  .btn-primary {
+    border: var(--hair) solid transparent;
+    background: var(--color-accent);
+    color: var(--color-accent-on);
+    font-weight: var(--font-weight-semibold);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--color-accent-hover);
+  }
+  .btn-quiet {
+    padding-inline: --spacing(2);
+    color: var(--color-ink-2);
+  }
+  .btn-quiet:hover:not(:disabled) {
+    background: var(--color-hover);
+    color: var(--color-ink-1);
+  }
+  .btn:disabled,
+  .btn-primary:disabled,
+  .btn-quiet:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .link {
+    color: var(--color-accent-ink);
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+
+  /* Thin progress bar. Its fill width is the one inline style (a percentage). */
+  .meter {
+    height: --spacing(1);
+    overflow: hidden;
+    border-radius: var(--radius-full);
+    background: var(--color-sunken);
+  }
+  .meter > span {
+    display: block;
+    height: 100%;
+    background: var(--color-accent);
+    transition: width var(--dur);
+  }
+
+  .spinner {
+    display: inline-block;
+    flex: none;
+    width: --spacing(3);
+    height: --spacing(3);
+    border: var(--ring) solid currentColor;
+    border-right-color: transparent;
+    border-radius: var(--radius-full);
+    animation: var(--animate-spin);
+  }
+
+  /* Collapsible "More" sections: a disclosure arrow and a summary of what's inside. */
+  .more > summary {
+    display: flex;
+    align-items: baseline;
+    gap: --spacing(2);
+    list-style: none;
+    color: var(--color-ink-2);
+    font-size: var(--text-s);
+  }
+  .more > summary::before {
+    content: "▸";
+    color: var(--color-ink-3);
+  }
+  .more[open] > summary::before {
+    content: "▾";
+  }
 }

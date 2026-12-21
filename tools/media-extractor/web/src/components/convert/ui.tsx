@@ -1,22 +1,14 @@
-// Small shared form bits for the Convert tab, in the Download tab's style.
-import { useEffect, useState, type ReactNode } from "react";
+// Small shared form pieces. Styling comes from the tokens and component classes in index.css.
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { formatTime, parseTime } from "../../lib/converter";
 
-export const inputCls =
-  "rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950";
-
-export const btnCls =
-  "rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800";
-
-export const smallBtnCls =
-  "rounded border border-zinc-300 px-2 py-0.5 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800";
-
+/** A labelled control, stacked: label, control, optional hint. */
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
   return (
-    <label className="flex flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-      {label}
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="text-s text-ink-2">{label}</span>
       {children}
-      {hint && <span className="font-normal text-zinc-500">{hint}</span>}
+      {hint && <span className="text-s text-ink-3">{hint}</span>}
     </label>
   );
 }
@@ -26,16 +18,24 @@ export function Select<T extends string>({
   onChange,
   options,
   disabled,
+  label,
 }: {
   value: T;
   onChange: (v: T) => void;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; disabled?: boolean }[];
   disabled?: boolean;
+  label?: string;
 }) {
   return (
-    <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as T)} className={inputCls}>
+    <select
+      value={value}
+      disabled={disabled}
+      aria-label={label}
+      onChange={(e) => onChange(e.target.value as T)}
+      className="ctl w-full"
+    >
       {options.map((o) => (
-        <option key={o.value} value={o.value}>
+        <option key={o.value} value={o.value} disabled={o.disabled}>
           {o.label}
         </option>
       ))}
@@ -43,17 +43,27 @@ export function Select<T extends string>({
   );
 }
 
-export function Check({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+export function Check({
+  checked,
+  onChange,
+  children,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-blue-600" />
+    <label className="flex items-center gap-2">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {children}
     </label>
   );
 }
 
-/** Segmented control (radio group). */
-export function Segmented<T extends string>({
+/** Radio list (one option per line), with an optional hint under each. */
+export function Radios<T extends string>({
   value,
   onChange,
   options,
@@ -61,36 +71,59 @@ export function Segmented<T extends string>({
 }: {
   value: T;
   onChange: (v: T) => void;
-  options: { value: T; label: string; disabled?: boolean; title?: string }[];
+  options: { value: T; label: string; hint?: ReactNode }[];
   label: string;
 }) {
+  const name = useId();
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800">
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className="mb-1 text-s text-ink-2">{label}</legend>
       {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={value === o.value}
-          disabled={o.disabled}
-          title={o.title}
-          onClick={() => onChange(o.value)}
-          className={`rounded-md px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
-            value === o.value
-              ? "bg-white shadow-sm dark:bg-zinc-950"
-              : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-          }`}
-        >
-          {o.label}
-        </button>
+        <label key={o.value} className="flex items-start gap-2">
+          <input
+            type="radio"
+            name={name}
+            value={o.value}
+            checked={value === o.value}
+            onChange={() => onChange(o.value)}
+            className="mt-0.5"
+          />
+          <span className="min-w-0">
+            {o.label}
+            {o.hint && value === o.value && <span className="block text-s wrap-anywhere text-ink-3">{o.hint}</span>}
+          </span>
+        </label>
       ))}
-    </div>
+    </fieldset>
+  );
+}
+
+/** Collapsed section for secondary settings; `summary` says what's set inside. */
+export function More({ title, summary, children }: { title: string; summary: string; children: ReactNode }) {
+  return (
+    <details className="more">
+      <summary>
+        <span className="flex-none">{title}</span>
+        <span className="truncate text-ink-3">{summary}</span>
+      </summary>
+      <div className="mt-3 flex flex-col gap-3">{children}</div>
+    </details>
+  );
+}
+
+/** A panel section with a small heading. */
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3 border-b border-line px-4 py-4 last:border-b-0">
+      <h3 className="text-m font-semibold">{title}</h3>
+      {children}
+    </section>
   );
 }
 
 /**
  * Time field: accepts "1:23.5" or seconds; commits on blur or Enter.
- * Invalid text stays visible with a red border until fixed.
+ * Invalid text stays visible, marked invalid, until fixed.
  */
 export function TimeInput({
   value,
@@ -137,16 +170,26 @@ export function TimeInput({
           commit();
         }
       }}
-      className={`${inputCls} w-24 font-mono tabular-nums ${bad ? "border-red-500 focus:border-red-500" : ""}`}
+      className="ctl w-time font-mono tabular-nums"
     />
+  );
+}
+
+/** Thin progress bar. */
+export function Meter({ value, label }: { value: number; label: string }) {
+  const pct = Math.min(100, Math.max(0, value));
+  return (
+    <div className="meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+      <span style={{ width: `${pct}%` }} />
+    </div>
   );
 }
 
 /** Full-page "drop to add" overlay while files are dragged over the page. */
 export function DropOverlay() {
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-blue-600/10 p-6 backdrop-blur-[1px]">
-      <div className="rounded-2xl border-2 border-dashed border-blue-500 bg-white/90 px-8 py-6 text-sm font-semibold text-blue-700 shadow-lg dark:bg-zinc-900/90 dark:text-blue-300">
+    <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent-wash p-6">
+      <div className="rounded-2 border-2 border-dashed border-accent bg-canvas px-8 py-6 text-l font-semibold text-accent-ink">
         Drop to add to Convert
       </div>
     </div>

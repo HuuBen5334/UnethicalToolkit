@@ -1,13 +1,31 @@
 import type { FileInfo, Op, Preset } from "../../lib/converter";
-import { Check, Field, inputCls, Segmented, Select } from "./ui";
+import { Check, Field, More, Radios, Select } from "./ui";
 
 export const OPS: { value: Op; label: string }[] = [
-  { value: "convert", label: "Convert" },
-  { value: "compress", label: "Compress to size" },
+  { value: "convert", label: "Convert to another format" },
+  { value: "compress", label: "Compress to a file size" },
   { value: "trim", label: "Trim" },
-  { value: "audio", label: "Extract audio" },
-  { value: "gif", label: "Make GIF" },
+  { value: "audio", label: "Extract the audio" },
+  { value: "gif", label: "Make a GIF" },
 ];
+
+/** The Start button's words for an op and a file count. */
+export function actionLabel(op: Op, n: number): string {
+  if (n === 0) return { convert: "Convert", compress: "Compress", trim: "Trim", audio: "Extract audio", gif: "Make a GIF" }[op];
+  const files = n === 1 ? "1 file" : `${n} files`;
+  switch (op) {
+    case "convert":
+      return `Convert ${files}`;
+    case "compress":
+      return `Compress ${files}`;
+    case "trim":
+      return `Trim ${files}`;
+    case "audio":
+      return `Extract audio from ${files}`;
+    case "gif":
+      return n === 1 ? "Make 1 GIF" : `Make ${n} GIFs`;
+  }
+}
 
 export interface OptState {
   convert: {
@@ -150,76 +168,89 @@ interface Props {
   setOpts: (fn: (s: OptState) => OptState) => void;
   presets: Preset[];
   hardware: boolean;
+  encoderName: string | null;
 }
 
-export default function OpOptions({ op, setOp, opts, setOpts, presets, hardware }: Props) {
-  const set = <K extends keyof OptState>(key: K, patch: Partial<OptState[K]>) =>
-    setOpts((s) => ({ ...s, [key]: { ...s[key], ...patch } }));
+type Setter = <K extends keyof OptState>(key: K, patch: Partial<OptState[K]>) => void;
 
-  const groups = (["Video", "Audio", "Remux"] as const).map((g) => ({ g, items: presets.filter((p) => p.group === g) }));
+const label = <T extends string>(list: { value: T; label: string }[], v: T) => list.find((o) => o.value === v)?.label ?? v;
+
+function NumberInput({ value, onChange, min, max, step, label: aria }: { value: string; onChange: (v: string) => void; min: number; max?: number; step: number | "any"; label?: string }) {
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      inputMode="decimal"
+      aria-label={aria}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+      className="ctl w-full tabular-nums"
+    />
+  );
+}
+
+export default function OpOptions({ op, setOp, opts, setOpts, presets, hardware, encoderName }: Props) {
+  const set: Setter = (key, patch) => setOpts((s) => ({ ...s, [key]: { ...s[key], ...patch } }));
   const audioPresets = presets.filter((p) => p.group === "Audio");
 
   return (
-    <div className="space-y-4">
-      <Segmented label="Operation" value={op} onChange={setOp} options={OPS} />
+    <div className="flex flex-col gap-3">
+      <Field label="Action">
+        <Select value={op} onChange={setOp} options={OPS} />
+      </Field>
 
-      {op === "convert" && (
-        <ConvertOptions opts={opts} set={set} groups={groups} presets={presets} hardware={hardware} />
-      )}
+      {op === "convert" && <ConvertOptions opts={opts} set={set} presets={presets} hardware={hardware} encoderName={encoderName} />}
 
       {op === "compress" && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Field label="Target size (MB)">
-            <input
-              type="number"
-              min={0.1}
-              step="any"
-              inputMode="decimal"
-              value={opts.compress.targetMb}
-              onChange={(e) => set("compress", { targetMb: e.target.value })}
-              onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
-              className={inputCls}
-            />
-          </Field>
-          <Field label="Codec">
-            <Select
-              value={opts.compress.preset}
-              onChange={(v) => set("compress", { preset: v })}
-              options={[
-                { value: "mp4-h264", label: "H.264 (MP4)" },
-                { value: "mp4-hevc", label: "HEVC (MP4)" },
-              ]}
-            />
-          </Field>
-          <Field label="Audio">
-            <Select value={opts.compress.audioKbps} onChange={(v) => set("compress", { audioKbps: v })} options={KBPS("Auto")} />
-          </Field>
-          <div className="flex items-end pb-1.5">
-            <Check checked={opts.compress.twoPass} onChange={(v) => set("compress", { twoPass: v })}>
-              Two-pass
-            </Check>
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Target size (MB)">
+              <NumberInput value={opts.compress.targetMb} min={0.1} step="any" onChange={(v) => set("compress", { targetMb: v })} />
+            </Field>
+            <Field label="Codec">
+              <Select
+                value={opts.compress.preset}
+                onChange={(v) => set("compress", { preset: v })}
+                options={[
+                  { value: "mp4-h264", label: "H.264" },
+                  { value: "mp4-hevc", label: "HEVC" },
+                ]}
+              />
+            </Field>
           </div>
-        </div>
+          <More
+            title="More"
+            summary={[
+              opts.compress.audioKbps ? `audio ${opts.compress.audioKbps} kbps` : "audio auto",
+              opts.compress.twoPass ? "two-pass" : "one pass",
+            ].join(", ")}
+          >
+            <Field label="Audio bitrate">
+              <Select value={opts.compress.audioKbps} onChange={(v) => set("compress", { audioKbps: v })} options={KBPS("Auto")} />
+            </Field>
+            <Check checked={opts.compress.twoPass} onChange={(v) => set("compress", { twoPass: v })}>
+              Two-pass (slower, lands closer to the size)
+            </Check>
+          </More>
+        </>
       )}
 
       {op === "trim" && (
-        <Field
-          label="Mode"
-          hint={
-            opts.trim.mode === "fast"
-              ? "No re-encode. Cuts land on the nearest keyframes."
-              : "Re-encodes at high quality. Frame-accurate."
-          }
-        >
-          <Select
+        <>
+          <Radios
+            label="Cut"
             value={opts.trim.mode}
             onChange={(v) => set("trim", { mode: v })}
             options={[
-              { value: "fast", label: "Fast (copy)" },
-              { value: "precise", label: "Precise (re-encode)" },
+              { value: "fast", label: "Fast", hint: "No re-encode. Cuts land on the nearest keyframe." },
+              { value: "precise", label: "Precise", hint: "Re-encodes at high quality. Frame-accurate." },
             ]}
           />
-        </Field>
+          <p className="text-s text-ink-3">Set the start and end of each file under its preview.</p>
+        </>
       )}
 
       {op === "audio" && (
@@ -228,10 +259,7 @@ export default function OpOptions({ op, setOp, opts, setOpts, presets, hardware 
             <Select
               value={opts.audio.format}
               onChange={(v) => set("audio", { format: v })}
-              options={[
-                { value: "copy", label: "Original stream (no re-encode)" },
-                ...audioPresets.map((p) => ({ value: p.id, label: p.label })),
-              ]}
+              options={[{ value: "copy", label: "Keep original" }, ...audioPresets.map((p) => ({ value: p.id, label: p.label }))]}
             />
           </Field>
           {opts.audio.format !== "copy" && !LOSSLESS_AUDIO.has(opts.audio.format) && (
@@ -242,87 +270,93 @@ export default function OpOptions({ op, setOp, opts, setOpts, presets, hardware 
         </div>
       )}
 
-      {op === "gif" && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Field label="Format">
+      {op === "gif" && <GifOptions opts={opts} set={set} />}
+    </div>
+  );
+}
+
+const GIF_FORMATS = [
+  { value: "gif" as const, label: "GIF" },
+  { value: "webp" as const, label: "Animated WebP" },
+  { value: "mp4" as const, label: "MP4 (loops)" },
+];
+const GIF_FPS = ["10", "12", "15", "20", "24", "30"].map((f) => ({ value: f, label: `${f} fps` }));
+
+function GifOptions({ opts, set }: { opts: OptState; set: Setter }) {
+  const g = opts.gif;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Format">
+          <Select value={g.format} onChange={(v) => set("gif", { format: v })} options={GIF_FORMATS} />
+        </Field>
+        <Field label="Width (px)">
+          <NumberInput value={g.width} min={16} max={3840} step={1} onChange={(v) => set("gif", { width: v })} />
+        </Field>
+      </div>
+      <More
+        title="More"
+        summary={[
+          `${g.fps} fps`,
+          g.format === "gif" ? (g.quality === "high" ? "high quality" : "smaller file") : "",
+          g.format !== "mp4" ? (g.loop ? "loops" : "plays once") : "",
+        ]
+          .filter(Boolean)
+          .join(", ")}
+      >
+        <Field label="Frame rate">
+          <Select value={g.fps} onChange={(v) => set("gif", { fps: v })} options={GIF_FPS} />
+        </Field>
+        {g.format === "gif" && (
+          <Field label="Colours">
             <Select
-              value={opts.gif.format}
-              onChange={(v) => set("gif", { format: v })}
+              value={g.quality}
+              onChange={(v) => set("gif", { quality: v })}
               options={[
-                { value: "gif", label: "GIF" },
-                { value: "webp", label: "Animated WebP" },
-                { value: "mp4", label: "MP4 (loop)" },
+                { value: "high", label: "High quality" },
+                { value: "small", label: "Smaller file" },
               ]}
             />
           </Field>
-          <Field label="Frame rate">
-            <Select
-              value={opts.gif.fps}
-              onChange={(v) => set("gif", { fps: v })}
-              options={["10", "12", "15", "20", "24", "30"].map((f) => ({ value: f, label: `${f} fps` }))}
-            />
-          </Field>
-          <Field label="Width (px)">
-            <input
-              type="number"
-              min={16}
-              max={3840}
-              step={1}
-              value={opts.gif.width}
-              onChange={(e) => set("gif", { width: e.target.value })}
-              onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
-              className={inputCls}
-            />
-          </Field>
-          {opts.gif.format === "gif" ? (
-            <Field label="Palette">
-              <Select
-                value={opts.gif.quality}
-                onChange={(v) => set("gif", { quality: v })}
-                options={[
-                  { value: "high", label: "High quality" },
-                  { value: "small", label: "Smaller file" },
-                ]}
-              />
-            </Field>
-          ) : (
-            <span />
-          )}
-          {opts.gif.format !== "mp4" && (
-            <Check checked={opts.gif.loop} onChange={(v) => set("gif", { loop: v })}>
-              Loop
-            </Check>
-          )}
-        </div>
-      )}
-    </div>
+        )}
+        {g.format !== "mp4" && (
+          <Check checked={g.loop} onChange={(v) => set("gif", { loop: v })}>
+            Loop forever
+          </Check>
+        )}
+      </More>
+      <p className="text-s text-ink-3">GIFs can be up to 60 seconds. Set a start and end under the preview.</p>
+    </>
   );
 }
 
 function ConvertOptions({
   opts,
   set,
-  groups,
   presets,
   hardware,
+  encoderName,
 }: {
   opts: OptState;
-  set: <K extends keyof OptState>(key: K, patch: Partial<OptState[K]>) => void;
-  groups: { g: string; items: Preset[] }[];
+  set: Setter;
   presets: Preset[];
   hardware: boolean;
+  encoderName: string | null;
 }) {
   const c = opts.convert;
   const p = presetById(presets, c.preset);
+  const groups = (["Video", "Audio", "Remux"] as const).map((g) => ({ g, items: presets.filter((x) => x.group === g) }));
+  const useHw = hardware && c.encoder === "hardware";
+
   return (
-    <div className="space-y-3">
-      <Field label="Preset" hint={p?.description}>
-        <select value={c.preset} onChange={(e) => set("convert", { preset: e.target.value })} className={inputCls}>
-          {!p && <option value={c.preset}>{presets.length ? "Choose…" : "Loading presets…"}</option>}
+    <>
+      <Field label="Format" hint={p?.description}>
+        <select value={c.preset} onChange={(e) => set("convert", { preset: e.target.value })} className="ctl w-full">
+          {!p && <option value={c.preset}>{presets.length ? "Choose…" : "Loading…"}</option>}
           {groups.map(
             ({ g, items }) =>
               items.length > 0 && (
-                <optgroup key={g} label={g}>
+                <optgroup key={g} label={g === "Remux" ? "Change container only" : g}>
                   {items.map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.label}
@@ -335,62 +369,83 @@ function ConvertOptions({
       </Field>
 
       {p?.group === "Video" && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {p.hardware && (
-            <Field label="Encoder">
-              <Select
-                value={hardware ? c.encoder : "software"}
-                disabled={!hardware}
-                onChange={(v) => set("convert", { encoder: v })}
-                options={[
-                  { value: "hardware", label: "Hardware (fast)" },
-                  { value: "software", label: "Software (smaller)" },
-                ]}
+        <>
+          <Field label="Quality">
+            <span className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={c.quality}
+                aria-label="Quality"
+                onChange={(e) => set("convert", { quality: Number(e.target.value) })}
+                className="min-w-0 flex-1"
               />
-            </Field>
-          )}
-          <Field label={`Quality: ${c.quality}`}>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={c.quality}
-              onChange={(e) => set("convert", { quality: Number(e.target.value) })}
-              className="mt-2 accent-blue-600"
-            />
+              <span className="w-num text-right text-ink-2 tabular-nums">{c.quality}</span>
+            </span>
           </Field>
-          <Field label="Max height">
-            <Select value={c.height} onChange={(v) => set("convert", { height: v })} options={HEIGHTS} />
-          </Field>
-          <Field label="Frame rate">
-            <Select value={c.fps} onChange={(v) => set("convert", { fps: v })} options={FPS} />
-          </Field>
-          <div className="flex items-end pb-1.5">
+          <More
+            title="More"
+            summary={[
+              p.hardware ? (useHw ? "hardware" : "software") : "",
+              c.height ? `${c.height}p max` : "original size",
+              c.fps ? `${c.fps} fps` : "",
+              c.keepAudio ? "with audio" : "no audio",
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          >
+            {p.hardware && (
+              <Field
+                label="Encoder"
+                hint={hardware ? (useHw ? `Uses ${encoderName ?? "the graphics chip"}: much faster.` : "Slower, slightly smaller files.") : "No hardware encoder on this computer."}
+              >
+                <Select
+                  value={hardware ? c.encoder : "software"}
+                  disabled={!hardware}
+                  onChange={(v) => set("convert", { encoder: v })}
+                  options={[
+                    { value: "hardware", label: "Hardware (fast)" },
+                    { value: "software", label: "Software" },
+                  ]}
+                />
+              </Field>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Max height">
+                <Select value={c.height} onChange={(v) => set("convert", { height: v })} options={HEIGHTS} />
+              </Field>
+              <Field label="Frame rate">
+                <Select value={c.fps} onChange={(v) => set("convert", { fps: v })} options={FPS} />
+              </Field>
+            </div>
             <Check checked={c.keepAudio} onChange={(v) => set("convert", { keepAudio: v })}>
               Keep audio
             </Check>
-          </div>
-          {c.keepAudio && (
-            <Field label="Audio bitrate">
-              <Select value={c.audioBitrate} onChange={(v) => set("convert", { audioBitrate: v })} options={KBPS("Default")} />
-            </Field>
-          )}
-        </div>
+            {c.keepAudio && (
+              <Field label="Audio bitrate">
+                <Select value={c.audioBitrate} onChange={(v) => set("convert", { audioBitrate: v })} options={KBPS("Default")} />
+              </Field>
+            )}
+          </More>
+        </>
       )}
 
       {p?.group === "Audio" && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <>
           {!LOSSLESS_AUDIO.has(p.id) && (
             <Field label="Bitrate">
-              <Select value={c.bitrate} onChange={(v) => set("convert", { bitrate: v })} options={KBPS(p.id === "mp3" ? "VBR (V0)" : "Default")} />
+              <Select value={c.bitrate} onChange={(v) => set("convert", { bitrate: v })} options={KBPS(p.id === "mp3" ? "Variable (best)" : "Default")} />
             </Field>
           )}
-          <Field label="Sample rate">
-            <Select value={c.sampleRate} onChange={(v) => set("convert", { sampleRate: v })} options={RATES} />
-          </Field>
-        </div>
+          <More title="More" summary={c.sampleRate ? label(RATES, c.sampleRate) : "original sample rate"}>
+            <Field label="Sample rate">
+              <Select value={c.sampleRate} onChange={(v) => set("convert", { sampleRate: v })} options={RATES} />
+            </Field>
+          </More>
+        </>
       )}
-    </div>
+    </>
   );
 }

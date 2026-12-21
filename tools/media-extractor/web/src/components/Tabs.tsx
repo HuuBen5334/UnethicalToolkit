@@ -8,7 +8,7 @@ const TABS: { route: Route; label: string }[] = [
 
 export default function Tabs({ route }: { route: Route }) {
   return (
-    <nav className="-mx-6 -mt-6 mb-5 flex border-b border-zinc-200 px-4 dark:border-zinc-800" aria-label="Tool">
+    <nav className="flex gap-1" aria-label="Tool">
       {TABS.map((t) => {
         const active = route === t.route;
         return (
@@ -21,10 +21,8 @@ export default function Tabs({ route }: { route: Route }) {
               e.preventDefault();
               navigate(t.route);
             }}
-            className={`-mb-px border-b-2 px-3 py-3 text-sm font-semibold ${
-              active
-                ? "border-blue-600 text-zinc-900 dark:text-zinc-100"
-                : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+            className={`rounded-2 px-2.5 py-1 transition-colors ${
+              active ? "bg-sunken font-semibold text-ink-1" : "text-ink-2 hover:bg-hover hover:text-ink-1"
             }`}
           >
             {t.label}
