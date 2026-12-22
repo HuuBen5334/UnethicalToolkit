@@ -43,16 +43,6 @@ jobs:
             if [ -d "$dir/tests" ] || ls "$dir"/test_*.py >/dev/null 2>&1; then ids+=("$id"); else echo "::notice::$id: no tests, skipped"; fi
           done
           echo "ids=$(jq -cn '$ARGS.positional' --args "${ids[@]}")" | tee -a "$GITHUB_OUTPUT"
-      - name: Publishing waits for every other job
-        run: |
-          python3 - <<'EOF'
-          import sys, yaml
-          jobs = yaml.safe_load(open(".github/workflows/release.yml"))["jobs"]
-          missing = set(jobs) - {"release"} - set(jobs["release"]["needs"])
-          if missing:
-              sys.exit(f"::error::add to the release job's needs: {', '.join(sorted(missing))}")
-          print(f"release waits for all {len(jobs) - 1} other jobs")
-          EOF
 
   test:
     name: Test ${{ matrix.tool }} (${{ matrix.os }})
@@ -109,6 +99,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./uninstall/tests/test-windows.ps1
+
+  release-rule:
+    name: Publishing waits for every job
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The release job names every other job
+        run: |
+          python3 - <<'EOF'
+          import sys, yaml
+          jobs = yaml.safe_load(open(".github/workflows/release.yml"))["jobs"]
+          missing = set(jobs) - {"release"} - set(jobs["release"]["needs"])
+          if missing:
+              sys.exit(f"::error::add to the release job's needs: {', '.join(sorted(missing))}")
+          print(f"release waits for all {len(jobs) - 1} other jobs")
+          EOF
 
   web:
     name: Media Extractor page
@@ -427,7 +433,7 @@ jobs:
   release:
     name: Publish the release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [test, uninstallers, web, setup-windows, mac, windows]
+    needs: [release-rule, tools, test, uninstallers, web, setup-windows, mac, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
