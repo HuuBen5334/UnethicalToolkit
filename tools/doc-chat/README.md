@@ -5,13 +5,15 @@ you attach to a chat. Everything runs on your computer through [Ollama](https://
 the documents, the search index and the AI. Nothing is uploaded anywhere.
 
 ## Use it
-- **Attach files** with the 📎 button, or drop them anywhere in the window. A chat with
-  attached files answers from those files only; small files are read whole, which is best
-  for "summarize this".
-- **Sources** lists what every chat searches: folders (subfolders included) and files.
-  **Refresh** picks up new or changed files (only those are re-read).
-- Answers cite passages as [1], [2]. Click a citation to see the passage, and click a
-  passage to open the file.
+- **Attach files**, or drop them anywhere in the window. A chat with attached files answers
+  from those files only; small files are read whole, which is best for "summarize this".
+- **Sources** lists what every other chat searches: folders (subfolders included) and files,
+  and the files that couldn't be read. **Refresh** picks up new or changed files (only those
+  are re-read).
+- Answers cite passages as numbers. Click one to see the passage and open its file.
+- **Chats** lists your saved chats. A chat is saved from the first word of its first answer,
+  with the passages it cites, and kept until you delete it. An answer goes on while you open
+  another chat; **Stop** keeps what was written so far.
 - `sample-docs/` has three made-up documents to try it with.
 
 ## Ollama (required, installed separately)
@@ -49,8 +51,10 @@ default `~/Library/Application Support/Workbench/data/doc-chat` on macOS,
   (`nomic-embed-text`) and goes into a keyword index (SQLite FTS5).
 - A question pulls the best passages using both meaning and exact words, and the chat
   model answers from only those passages.
-- Scanned PDFs (images with no text layer) can't be read; they're listed in a banner.
+- Scanned PDFs (images with no text layer) can't be read; they're listed under Sources.
   The PDF Editor's OCR can make them searchable.
+- Saved chats are JSON files in the data folder (`chats/`), one per chat. The model sees a chat's
+  last six messages.
 
 ## Security
 - The server listens on 127.0.0.1 only; requests with another Host header are refused
