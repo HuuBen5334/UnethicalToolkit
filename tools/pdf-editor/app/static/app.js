@@ -1,6 +1,6 @@
 // PDF Editor front end: tabs, toolbar/menus, file I/O, Workbench bridge, keyboard, status.
 // Each document = backend Doc (versions, ops) + a pdf.js viewer iframe (reading, annotating, forms).
-import { api, postBytes, $, h, fmtBytes, basename, isTyping, ask, promptText, debounce, modKey, keyLabel, pathText, FILE_MANAGER, IS_MAC } from "./js/util.js";
+import { api, postBytes, $, h, fmtBytes, basename, isTyping, ask, promptText, debounce, modKey, keyLabel, pathText, setVars, FILE_MANAGER, IS_MAC } from "./js/util.js";
 import { Viewer } from "./js/viewer.js";
 import { Overlay } from "./js/overlay.js";
 import { Organizer } from "./js/organize.js";
@@ -30,31 +30,44 @@ class Tab {
       onError: (_, m) => msg(`${this.doc.name}: ${m}`, "err"),
     });
     this.overlay = new Overlay(this.viewer);
-    this.el = h("div.tab", { role: "tab", draggable: "true" });
+    this.nm = tabName();
+    this.mark = h("span.mark");
+    this.close = h("button.quiet.close", { tabindex: "-1", title: "Close", "aria-label": `Close ${doc.name}` }, "×");       // keyboard: Delete on the tab
+    this.el = h("div.tab", { role: "presentation", draggable: "true" }, this.mark, this.nm, this.close);
   }
   get dirty() { return !!(this.doc.dirty || this.viewer.uncommitted); }
 }
 const tabOf = (id) => S.tabs.find((t) => t.id === id);
 
+const tabName = (...text) => h("div.nm.cut", { role: "tab", tabindex: "-1", "aria-controls": "main" }, ...text);
+function selectTab(el, nm, on) {
+  el.classList.toggle("active", on);
+  nm.setAttribute("aria-selected", on);
+  nm.tabIndex = on ? 0 : -1;
+}
 function renderTab(t) {
-  const el = t.el;
-  el.className = "tab" + (t === S.active ? " active" : "") + (t.dirty ? " dirty" : "");
-  el.title = t.doc.path || `${t.doc.name} (not saved yet)`;
-  el.replaceChildren(
-    t.busy ? h("div.spin") : h("span.dot"),
-    h("span.nm", t.doc.name),
-    h("button.close", { title: "Close", onclick: (e) => { e.stopPropagation(); closeTab(t); } }, "×"));
+  selectTab(t.el, t.nm, t === S.active);
+  t.el.title = t.doc.path || `${t.doc.name} (not saved yet)`;
+  t.mark.className = "mark" + (t.busy ? " spin" : t.dirty ? " dot" : "");
+  t.mark.hidden = !t.busy && !t.dirty;
+  t.nm.textContent = t.doc.name;
+  t.nm.setAttribute("aria-label", t.doc.name + (t.dirty ? ", unsaved changes" : ""));
+  t.close.setAttribute("aria-label", `Close ${t.doc.name}`);
 }
 // The Start tab: always first, can't be closed or moved; shown when no document tab is active.
-const startTab = h("div.tab.start-tab", { role: "tab", title: "Start: open files, recent files and chats" }, h("span.nm", "Start"));
+const startName = tabName("Start");
+const startTab = h("div.tab.start-tab", { role: "presentation", title: "Open files, recent files and chats" }, startName);
 startTab.addEventListener("mousedown", (e) => { if (e.button === 0) activate(null); });
+const nameOf = (t) => (t ? t.nm : startName);
 function renderTabs() {
-  const strip = $("tabs");
-  startTab.classList.toggle("active", !S.active);
-  strip.replaceChildren(startTab, ...S.tabs.map((t) => { renderTab(t); return t.el; }));
+  const strip = $("tabs"), els = [startTab, ...S.tabs.map((t) => t.el)];
+  selectTab(startTab, startName, !S.active);
+  S.tabs.forEach(renderTab);
+  if (els.length !== strip.children.length || els.some((el, i) => el !== strip.children[i])) strip.replaceChildren(...els);
 }
 function wireTabEl(t) {
   const el = t.el;
+  t.close.addEventListener("click", () => closeTab(t));
   el.addEventListener("mousedown", (e) => { if (e.button === 0 && !e.target.closest(".close")) activate(t); });
   el.addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } });
   el.addEventListener("dragstart", (e) => { e.dataTransfer.setData("application/x-pdfe-tab", t.id); e.dataTransfer.effectAllowed = "move"; });
@@ -65,11 +78,29 @@ function wireTabEl(t) {
     const from = tabOf(e.dataTransfer.getData("application/x-pdfe-tab"));
     if (!from || from === t) return;
     e.preventDefault();
-    S.tabs.splice(S.tabs.indexOf(from), 1);
-    S.tabs.splice(S.tabs.indexOf(t), 0, from);
-    renderTabs();
+    moveTab(from, S.tabs.indexOf(t) - (S.tabs.indexOf(from) < S.tabs.indexOf(t) ? 1 : 0));
   });
 }
+function moveTab(t, to) {
+  if (to < 0 || to >= S.tabs.length) return;
+  S.tabs.splice(S.tabs.indexOf(t), 1);
+  S.tabs.splice(to, 0, t);
+  renderTabs();
+}
+/** Arrows go from tab to tab, with Ctrl/⌘+Shift they move this one; Delete closes it. */
+$("tabs").addEventListener("keydown", (e) => {
+  const all = [null, ...S.tabs], i = all.findIndex((t) => nameOf(t) === e.target);
+  if (i < 0) return;
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key], t = all[i];
+  if (step && modKey(e) && e.shiftKey) { if (t) { moveTab(t, i - 1 + step); t.nm.focus(); } }
+  else if (step || e.key === "Home" || e.key === "End") {
+    const next = step ? all[(i + step + all.length) % all.length] : e.key === "Home" ? null : all.at(-1);
+    activate(next);
+    nameOf(next).focus();
+  } else if (e.key === "Delete" && t) closeTab(t);
+  else return;
+  e.preventDefault();
+});
 
 function addDoc(doc) {
   let t = tabOf(doc.id);
@@ -93,6 +124,7 @@ function activate(t) {
     else { t.viewer.show(); t.viewer.load(t.doc); }
   } else if (S.organizing) setOrganize(false);
   renderAll();
+  nameOf(t).scrollIntoView({ block: "nearest", inline: "nearest" });
   docChanged();
 }
 
@@ -104,6 +136,7 @@ function cycleTabs(dir) {
 
 async function closeTab(t) {
   if (!t) return false;
+  const held = t.el.contains(document.activeElement);
   flush(t);
   await t.queue;
   if (t.dirty) {
@@ -121,6 +154,7 @@ async function closeTab(t) {
   renderTabs();
   refreshState();
   if (!S.tabs.length) showEmpty();
+  if (held) nameOf(S.active).focus();
   return true;
 }
 
@@ -393,17 +427,20 @@ function startMode(mode, { label, hint, onExit } = {}) {
   S.modeExit = onExit;
   t.overlay.start(mode);
   const bar = $("modebar");
-  bar.replaceChildren(h("b", label || mode.name), h("span", hint || ""), h("span.note", "Esc to exit"), h("button.small", { onclick: () => stopMode() }, "Done"));
+  bar.replaceChildren(...[h("h2", label || mode.name), h("span.note", hint || ""),
+    mode.place && mode.draw ? h("button.quiet.small", { title: "Without a mouse: arrows move the box, Shift+arrows size it, Enter goes on, Delete removes it", onclick: () => mode.place(t.overlay) }, "Place a box") : null,
+    h("button.small", { title: "Exit (Esc)", onclick: () => stopMode() }, "Done")].filter(Boolean));
   bar.hidden = false;
 }
 function stopMode(name) {
   if (!S.mode || (name && S.mode.name !== name)) return;
-  const exit = S.modeExit;
+  const exit = S.modeExit, held = $("modebar").contains(document.activeElement);
   S.mode = null;
   S.modeExit = null;
   for (const t of S.tabs) t.overlay.stop();
   $("modebar").hidden = true;
   exit?.();
+  if (held && S.active) { S.active.viewer.iframe.focus(); S.active.viewer.focus(); }
 }
 
 async function getText(t, page) {
@@ -445,7 +482,7 @@ async function setOrganize(on) {
     organizer.hide();
     if (t) { t.viewer.show(); t.viewer.load(t.doc); t.viewer.focus(); }
   }
-  $("organizeBtn").classList.toggle("on", S.organizing);
+  $("organizeBtn").setAttribute("aria-pressed", S.organizing);
   renderStatus();
 }
 
@@ -478,68 +515,117 @@ function runTool(name, arg) {
   catch (e) { msg(e.message, "err"); }
 }
 
-let openMenu = null;
-function closeMenu() { openMenu?.el.remove(); openMenu?.btn.classList.remove("on"); openMenu = null; }
-function showMenu(btn) {
-  const key = btn.dataset.menu;
-  if (openMenu?.key === key) { closeMenu(); return; }
-  closeMenu();
-  const el = h("div.menu", { role: "menu" });
-  for (const it of MENUS[key]) {
-    if (it === "-") { el.append(h("div.sep")); continue; }
-    const [label, tool, o = {}] = it;
-    const needsDoc = o.needsDoc !== false;
-    const enabled = (!needsDoc || !!S.active) && (!o.enabled || o.enabled(ctx));
-    const row = h("div.item", { class: "item" + (enabled ? "" : " disabled") + (o.check?.(ctx) ? " checked" : "") }, h("span", label));
-    if (enabled) row.addEventListener("click", () => { closeMenu(); runTool(tool, o.arg); });
-    el.append(row);
-  }
-  const r = btn.getBoundingClientRect();
-  Object.assign(el.style, { left: r.left + "px", top: r.bottom + 2 + "px" });
-  $("menuHost").append(el);
-  btn.classList.add("on");
-  openMenu = { key, el, btn };
+const cmdButton = (c) => document.querySelector(`#toolbar [data-cmd="${c}"]`);
+const enable = (b, on) => b.setAttribute("aria-disabled", !on);        // not `disabled`: that drops the keyboard focus
+const isOn = (b) => b.getAttribute("aria-disabled") !== "true";
+
+let openMenu = null;        // {key, el, btn}
+function closeMenu(refocus = false) {
+  if (!openMenu) return;
+  const { el, btn } = openMenu;
+  openMenu = null;
+  el.remove();
+  btn.setAttribute("aria-expanded", "false");
+  if (refocus) btn.focus();
 }
+function menuRow([label, what, o = {}]) {
+  const on = o.menu || (o.cmd ? isOn(cmdButton(what)) : (o.needsDoc === false || !!S.active) && (!o.enabled || o.enabled(ctx)));
+  return h("button", { type: "button", tabindex: "-1", role: o.check ? "menuitemcheckbox" : "menuitem", "aria-checked": o.check ? String(!!o.check(ctx)) : null,
+    "aria-disabled": on ? null : "true", "aria-haspopup": o.menu ? "menu" : null, onclick: (e) => {
+      e.stopPropagation();
+      if (!on) return;
+      if (o.menu) { showMenu(openMenu.btn, what, "first"); return; }
+      closeMenu(true);
+      if (o.cmd) CMDS[what](); else runTool(what, o.arg);
+    } }, h("span", label), o.menu ? h("span.kb", { "aria-hidden": "true" }, "›") : o.kb ? h("span.kb", keyLabel(o.kb)) : null);
+}
+/** `focus`: "first" or "last" item, else the menu itself. */
+function showMenu(btn, key = btn.dataset.menu, focus = null) {
+  if (openMenu?.btn === btn && openMenu.key === key) { closeMenu(true); return; }
+  closeMenu();
+  const el = h("div.menu", { role: "menu", tabindex: "-1", "aria-label": key[0].toUpperCase() + key.slice(1) },
+    MENUS[key].map((it) => (it === "-" ? h("div.sep", { role: "separator" }) : menuRow(it))));
+  const r = btn.getBoundingClientRect();
+  setVars(el, { "--js-top": r.bottom + "px", "--js-left": "0px" });
+  $("menuHost").append(el);
+  setVars(el, { "--js-left": Math.max(0, Math.min(r.left, innerWidth - el.offsetWidth - 4)) + "px" });
+  btn.setAttribute("aria-expanded", "true");
+  openMenu = { key, el, btn };
+  const rows = el.querySelectorAll("button");
+  ({ first: rows[0], last: rows[rows.length - 1] }[focus] || el).focus();
+}
+const menuButtons = () => [...document.querySelectorAll("#toolbar [data-menu]")].filter((b) => b.offsetParent);
+$("menuHost").addEventListener("keydown", (e) => {
+  if (!openMenu || modKey(e) || e.altKey) return;
+  const { el, btn, key } = openMenu, rows = [...el.querySelectorAll("button")], i = rows.indexOf(document.activeElement);
+  const go = (n) => rows[(n + rows.length) % rows.length].focus();
+  const nested = key !== btn.dataset.menu, buttons = menuButtons(), beside = (d) => buttons[(buttons.indexOf(btn) + d + buttons.length) % buttons.length];
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i < 0 ? -1 : i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(-1);
+  else if (e.key === "ArrowRight" && rows[i]?.getAttribute("aria-haspopup")) rows[i].click();
+  else if (e.key === "ArrowLeft" && nested) showMenu(btn, btn.dataset.menu, "first");
+  else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { if (buttons.length > 1) showMenu(beside(e.key === "ArrowRight" ? 1 : -1), undefined, "first"); }
+  else if (e.key === "Tab") closeMenu(true);
+  else if (e.key.length === 1 && e.key !== " ") {
+    const from = [...rows.slice(i + 1), ...rows.slice(0, i + 1)];
+    from.find((r) => r.textContent.toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
+  } else return;
+  if (e.key !== "Tab") e.preventDefault();
+});
+$("toolbar").addEventListener("keydown", (e) => {
+  const m = e.target.closest("[data-menu]");
+  if (!m || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+  e.preventDefault();
+  showMenu(m, undefined, e.key === "ArrowDown" ? "first" : "last");
+});
 
 // ---------------------------------------------------------------------------------------------
 // Rendering: toolbar state, status bar, empty state, messages
 function msg(text, kind = "", path = null) {
   const m = $("msg");
   m.className = kind;
-  m.replaceChildren(text || "");
-  m.title = path || text || "";
-  if (path) {
-    if (wb()) m.append(h("a", { onclick: () => wb().reveal(path) }, `Show in ${FILE_MANAGER}`));
-    else m.append(h("span.note", ` — ${path}`));
-  }
-  if (text && kind === "err") m.append(h("span.x", { title: "Dismiss", onclick: () => msg("") }, "×"));
+  m.setAttribute("role", kind === "err" ? "alert" : "status");
+  m.replaceChildren(text ? h("span", { dir: "auto" }, text) : "");
+  if (path) m.append(wb() ? h("button.link", { title: path, onclick: () => wb().reveal(path) }, `Show in ${FILE_MANAGER}`) : h("span.note", path));
+  if (text && kind === "err") m.append(h("button.quiet.small", { "aria-label": "Dismiss this message", title: "Dismiss", onclick: () => msg("") }, "×"));
 }
 function spinner() { $("spinner").hidden = S.busy <= 0; }
 
 function updateButtons() {
   const t = S.active, has = !!t;
-  const q = (c) => document.querySelector(`#toolbar [data-cmd="${c}"]`);
-  for (const c of ["save", "saveAs", "print", "organize"]) q(c).disabled = !has;
-  for (const b of document.querySelectorAll(".menu-btn")) b.disabled = false;
-  q("undo").disabled = !has || !(t.doc.can_undo || t.viewer.canUndoLocal || t.viewer.uncommitted);
-  q("redo").disabled = !has || !(t.doc.can_redo || t.viewer.canRedoLocal);
-  q("print").title = wb() ? keyLabel("Print (⌘P)") : "Printing works in Workbench";
+  for (const c of ["save", "saveAs", "print", "organize"]) enable(cmdButton(c), has);
+  enable(cmdButton("undo"), has && !!(t.doc.can_undo || t.viewer.canUndoLocal || t.viewer.uncommitted));
+  enable(cmdButton("redo"), has && !!(t.doc.can_redo || t.viewer.canRedoLocal));
+  cmdButton("print").title = wb() ? keyLabel("Print (⌘P)") : "Printing works in Workbench";
 }
 
 function renderStatus() {
-  const t = S.active;
-  const set = (id, text, cls = "") => { const e = $(id); e.textContent = text || ""; e.className = cls; };
-  if (!t) { for (const id of ["stPages", "stSize", "stFile", "stVer", "stSaved", "stPath"]) set(id, ""); return; }
-  const d = t.doc, n = Math.min(t.viewer.currentPage, d.page_count), pg = d.pages[n - 1];
-  set("stPages", `Page ${n} of ${d.page_count}`);
-  set("stSize", pg ? `${(pg.w / 72).toFixed(2)} × ${(pg.h / 72).toFixed(2)} in · ${Math.round((pg.w / 72) * 25.4)} × ${Math.round((pg.h / 72) * 25.4)} mm` : "");
-  set("stFile", fmtBytes(d.size_bytes));
-  set("stVer", `v${d.version}${d.last_op ? ` · ${d.last_op}` : ""}`);
-  const pending = t.viewer.uncommitted;
-  set("stSaved", t.dirty ? (pending ? "Unsaved changes (annotations/forms)" : "Unsaved changes") : "Saved", t.dirty ? "unsaved" : "");
-  set("stPath", "", "grow");
-  $("stPath").append(pathText((d.security?.on_save ? "[password on save] " : "") + (d.path || "Not saved yet — use Save As")));
-  $("stPath").title = d.path || "";
+  const t = S.active, d = t?.doc;
+  $("detailsBtn").hidden = !t;
+  if (!t) showDetails(false);
+  $("stPages").textContent = t ? `Page ${Math.min(t.viewer.currentPage, d.page_count)} of ${d.page_count}` : "";
+  $("stSaved").textContent = !t ? "" : t.dirty ? "Unsaved changes" : "Saved";
+  $("stSaved").className = t?.dirty ? "unsaved" : "";
+  $("stLock").textContent = d?.security?.on_save ? "Password on save" : "";
+  if (!$("details").hidden) renderDetails();
+}
+function renderDetails() {
+  const t = S.active, d = t.doc, pg = d.pages[Math.min(t.viewer.currentPage, d.page_count) - 1];
+  const rows = [["File", d.path || "Not saved yet"], ["File size", fmtBytes(d.size_bytes)],
+    ["Page size", pg && `${(pg.w / 72).toFixed(2)} × ${(pg.h / 72).toFixed(2)} in, ${Math.round((pg.w / 72) * 25.4)} × ${Math.round((pg.h / 72) * 25.4)} mm`],
+    ["Version", String(d.version)], ["Last change", d.last_op],
+    ["Not saved", t.viewer.uncommitted && "Annotations or form fields"]];
+  $("details").replaceChildren(h("dl", rows.filter(([, v]) => v).map(([k, v]) => [h("dt", k), h("dd", v)])));
+}
+function showDetails(on, refocus = false) {
+  const el = $("details");
+  if (on === !el.hidden) return;
+  if (on) { if ($("main").inert) toggleAssistant(false); renderDetails(); }
+  el.hidden = !on;
+  $("detailsBtn").setAttribute("aria-expanded", on);
+  if (on) el.focus(); else if (refocus) $("detailsBtn").focus();
 }
 
 const ago = (t) => {
@@ -549,26 +635,39 @@ const ago = (t) => {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return new Date(t * 1000).toLocaleDateString();
 };
-const loadRecent = debounce(async () => {
-  try {
-    const r = await api("/api/recent");
-    $("recent").replaceChildren(...(r.files?.length ? r.files.map((f) => h("div.r", { title: f.path, onclick: () => openPaths([f.path]) },
-      h("span", f.name), h("span.p", pathText(f.path)))) : [h("div.none", "Files you open appear here.")]));
-  } catch {}
-  try {
-    const { chats } = await api("/api/chats");
-    $("chats").replaceChildren(...(chats?.length ? chats.slice(0, 30).map((c) => h("div.r", { title: c.doc_path || c.doc_name || "", onclick: () => resumeChat(c) },
-      h("span", c.title || "Chat"), h("span.p.ltr", `${chatLabel(c)} · ${ago(c.updated)}`),
-      h("button.close", { title: "Delete chat", onclick: async (e) => {
-        e.stopPropagation();
-        if (await ask("Delete this chat?", c.title || "", [{ label: "Cancel", value: null }, { label: "Delete", value: true, danger: true }])) {
-          forgetChat(c.id);
-          await api(`/api/chats/${c.id}/delete`, {}).catch(() => {});
-          loadRecent();
-        }
-      } }, "×"))) : [h("div.none", "Your AI Assistant chats appear here.")]));
-  } catch {}
-}, 50);
+const FEW = 8, whole = new Set(), drawn = {};        // lists shown in full; what each list shows now
+function fillList(id, items, row, none) {
+  const now = JSON.stringify([items, whole.has(id), Math.floor(Date.now() / 60000)]);
+  if (drawn[id] === now) return;                       // unchanged: keep the keyboard where it is
+  drawn[id] = now;
+  const some = whole.has(id) ? items : items.slice(0, FEW);
+  $(id).replaceChildren(items.length ? h("ul", some.map((x) => h("li", row(x)))) : h("p.note", none));
+  if (some.length < items.length) $(id).append(h("button.link.all", { onclick: () => {
+    whole.add(id);
+    fillList(id, items, row, none);
+    $(id).querySelectorAll(".open")[FEW]?.focus();
+  } }, `Show all ${items.length}`));
+}
+const failed = (id, what, e) => { drawn[id] = null; $(id).replaceChildren(h("p.err", `Couldn't load ${what}: ${e.message}`)); };
+async function deleteChat(c) {
+  if (!await ask("Delete this chat?", c.title || "", [{ label: "Cancel", value: null }, { label: "Delete", value: true, danger: true }])) return;
+  try { await api(`/api/chats/${c.id}/delete`, {}); } catch (e) { msg(`Couldn't delete the chat: ${e.message}`, "err"); return; }
+  forgetChat(c.id);
+  await loadRecentNow();
+  ($("chats").querySelector(".open") || $("startNewChat")).focus();
+}
+async function loadRecentNow() {
+  await Promise.all([
+    api("/api/recent").then(({ files }) => fillList("recent", files || [], (f) =>
+      h("button.open", { title: f.path, onclick: () => openPaths([f.path]) }, h("span.cut", { dir: "auto" }, f.name), h("span.note.cut.path", pathText(f.path))),
+    "Files you open are listed here."), (e) => failed("recent", "recent files", e)),
+    api("/api/chats").then(({ chats }) => fillList("chats", (chats || []).slice(0, 30), (c) => [
+      h("button.open", { title: c.doc_path || c.doc_name || "", onclick: () => resumeChat(c) }, h("span.cut", { dir: "auto" }, c.title || "Chat"), h("span.note.cut", `${chatLabel(c)} · ${ago(c.updated)}`)),
+      h("button.quiet.small.close", { title: "Delete", "aria-label": `Delete the chat ${c.title || ""}`, onclick: () => deleteChat(c) }, "×")],
+    "No chats yet."), (e) => failed("chats", "chats", e)),
+  ]);
+}
+const loadRecent = debounce(loadRecentNow, 50);
 function showEmpty() { $("empty").hidden = !!S.active; if (!S.active) loadRecent(); }
 
 function refreshState() {
@@ -581,7 +680,7 @@ function renderAll() {
   renderTabs();
   showEmpty();
   refreshState();
-  $("organizeBtn").classList.toggle("on", S.organizing);
+  $("organizeBtn").setAttribute("aria-pressed", S.organizing);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -591,13 +690,16 @@ function handleKey(e, fromViewer) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const typing = isTyping(e.target);
   if (k === "Escape") {
-    if (openMenu) { closeMenu(); return true; }
+    if (openMenu) { closeMenu(true); return true; }
+    if (!$("details").hidden) { showDetails(false, true); return true; }
     if (typing && fromViewer) return false;         // let an inline editor / form field handle Esc
     if (S.mode) { stopMode(); return true; }
     if (!fromViewer && panel.isOpen) { panel.close(); return true; }
     if (!fromViewer && S.organizing) { setOrganize(false); return true; }
+    if (assistantOpen() && $("assistant").contains(document.activeElement)) { toggleAssistant(false); return true; }
     return false;
   }
+  if (k === "F6") { nextArea(e.shiftKey ? -1 : 1); return true; }
   if (e.ctrlKey && !e.metaKey && k === "Tab") { cycleTabs(e.shiftKey ? -1 : 1); return true; }
   if (!modKey(e) || e.altKey) return false;      // ⌘ on macOS, Ctrl on Windows
   switch (k) {
@@ -623,6 +725,20 @@ function handleKey(e, fromViewer) {
   return false;
 }
 window.addEventListener("keydown", (e) => { if (handleKey(e, false)) { e.preventDefault(); e.stopPropagation(); } }, true);
+
+/** F6: go round the toolbar, tabs, page, tool panel, assistant and status bar. */
+function nextArea(dir) {
+  const page = () => {
+    if (S.organizing) $("organize").querySelector(".org-grid").focus();
+    else if (S.active) { S.active.viewer.iframe.focus(); S.active.viewer.focus(); }
+    else $("startOpen").focus();
+  };
+  const areas = [[$("toolbar"), () => cmdButton("open").focus()], [$("tabs"), () => nameOf(S.active).focus()], [$("main"), page],
+    [$("panel"), () => $("panelTitle").focus()], [$("assistant"), () => $("asText").focus()], [$("status"), () => $("detailsBtn").focus()]]
+    .filter(([el]) => !el.hidden && !el.inert && (el.id !== "status" || S.active));
+  const at = areas.findIndex(([el]) => el.contains(document.activeElement));
+  areas[at < 0 ? 0 : (at + dir + areas.length) % areas.length][1]();
+}
 
 async function closeRequest() {
   if (!S.active) return false;
@@ -677,17 +793,22 @@ window.addEventListener("beforeunload", (e) => {
 // Wiring
 const CMDS = { assistant: () => toggleAssistant(), open: openDialog, save: () => save(), saveAs: () => save(S.active, true), print, undo, redo, organize: () => setOrganize(!S.organizing) };
 document.addEventListener("click", (e) => {
+  if (!$("details").hidden && !e.target.closest("#details, #detailsBtn")) showDetails(false);
   const b = e.target.closest("[data-cmd]");
-  if (b && !b.disabled) { CMDS[b.dataset.cmd]?.(); return; }
-  const m = e.target.closest(".menu-btn");
+  if (b && isOn(b)) { CMDS[b.dataset.cmd]?.(); return; }
+  const m = e.target.closest("[data-menu]");
   if (m) { showMenu(m); return; }
   if (openMenu && !openMenu.el.contains(e.target)) closeMenu();
 });
+$("detailsBtn").onclick = () => showDetails($("details").hidden, true);
 document.addEventListener("mouseover", (e) => {
-  const m = e.target.closest?.(".menu-btn");
-  if (m && openMenu && openMenu.key !== m.dataset.menu) showMenu(m);
+  const m = e.target.closest?.("#toolbar [data-menu]");
+  if (m && openMenu && openMenu.btn !== m) showMenu(m);
 });
-window.addEventListener("blur", () => setTimeout(() => { if (document.activeElement?.tagName === "IFRAME") closeMenu(); }, 0));
+window.addEventListener("blur", () => setTimeout(() => { if (document.activeElement?.tagName === "IFRAME") { closeMenu(); showDetails(false); } }, 0));
+new ResizeObserver(() => nameOf(S.active).scrollIntoView({ block: "nearest", inline: "nearest" })).observe($("tabs"));
+const cramped = matchMedia("(max-width: 68rem)");      // no room for the page, a tool panel and the assistant at once
+panel.onOpen = () => { if (cramped.matches && assistantOpen()) toggleAssistant(false); };
 
 async function init() {
   if (wb()) {
@@ -696,9 +817,10 @@ async function init() {
     w.onDrag((s) => { clearTimeout(dragTimer); wbDrag = s === "enter"; dropOn(wbDrag); });
     w.onCloseRequest(() => closeRequest());
   }
-  initAssistant({ activeTab: () => S.active, openPaths, onChatsChanged: () => { if (!S.active) loadRecent(); } });
+  initAssistant({ activeTab: () => S.active, openPaths, onOpen: () => { if (cramped.matches) panel.close(); }, onChatsChanged: () => { if (!S.active) loadRecent(); } });
   $("startNewChat").onclick = () => { activate(null); toggleAssistant(true); };
   for (const el of document.querySelectorAll("[title]")) el.title = keyLabel(el.title);
+  for (const b of document.querySelectorAll("[data-menu]")) { b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false"); }
   renderAll();
   if (assistantOpen()) toggleAssistant(true);
   api("/api/health").then((hl) => { S.health = hl; }).catch(() => {});

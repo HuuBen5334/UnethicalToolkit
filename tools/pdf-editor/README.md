@@ -45,7 +45,7 @@ Requirements: Python 3.12 (Workbench installs it with uv), macOS 14+ or Windows 
 ## Start tab and AI Assistant
 
 - **Start** is always the first tab: Open, drop PDFs, recent files and saved chats. It can't be closed.
-- **✦ AI Assistant** (top right, ⌘J / Ctrl+J) opens a sidebar on the right to chat with a local model
+- **AI Assistant** (top right, ⌘J / Ctrl+J) opens a sidebar on the right to chat with a local model
   about the PDF in the active tab. Answers cite pages (click `p.2` to jump there). With no PDF open
   it answers general questions.
 - It uses [Ollama](https://ollama.com/download) and the same models as Doc Chat (`gemma3:12b`,
@@ -54,6 +54,22 @@ Requirements: Python 3.12 (Workbench installs it with uv), macOS 14+ or Windows 
 - Short PDFs are read whole; long ones are searched (embeddings, or word matching while the embedding
   model is missing). Scans need OCR first (Convert ▸ OCR).
 - Chats are saved in the data folder under `chats/` (the newest 200 are kept).
+
+## Keyboard
+
+Everything works without a mouse. On a Mac, ⌘ takes the place of Ctrl.
+
+| Where | Keys |
+|---|---|
+| Anywhere | F6 / Shift+F6: next / previous area (toolbar, tabs, page, tool panel, assistant, status bar). Esc: close or leave |
+| Menus | ↓ opens. Arrows, Home, End or a letter choose. ← → go to the next menu |
+| Tabs | ← → Home End switch. Ctrl+Shift+← → move the tab. Delete closes it |
+| Organize | Arrows choose a page, Shift adds, Ctrl moves without choosing, Space toggles. Alt+arrows move the pages |
+| Redact, Crop, Add Text, Add Image | **Place a box** puts one on the page. Arrows move it, Shift+arrows size it, Alt makes steps small. Enter goes on, Delete removes it |
+| Edit Text | Tab to a line, Enter edits and applies, Esc cancels |
+
+In a narrow window, tool panels open below the page, and **More** holds what the toolbar has no room for.
+File size, page size and version are under **Details** in the status bar.
 
 ## How it works
 

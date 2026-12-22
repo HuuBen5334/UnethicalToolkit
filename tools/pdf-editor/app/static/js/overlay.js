@@ -97,6 +97,12 @@ export class Overlay {
   }
   box(page, rect, cls) { return this.el("div", `pdfe-box ${cls}`, this.pct(page, rect)); }
 
+  /** pdf.js dropped the focused element when it drew the page again: the keyboard is in the viewer, on nothing. */
+  get focusLost() {
+    const e = this.doc.activeElement;
+    return this.v.iframe.ownerDocument.activeElement === this.v.iframe && (!e || e === this.doc.body || e === this.v.app.appConfig.mainContainer);
+  }
+
   // ---- rectangle drawing ------------------------------------------------------
   _down(e, page, layer) {
     const m = this.mode;
@@ -132,9 +138,34 @@ const norm = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0
 
 /**
  * Rectangle modes (redact, crop, place text/image).
- * opts: { name, multi, removable, cls, items: [{page, rect, cls?, preview?}], onRect(page, rect, info), onChange(items) }
+ * opts: { name, multi, removable, cls, items: [{page, rect, cls?, preview?}], onRect(page, rect, info), onChange(items, byKey), onEnter() }
  */
 export function rectMode(opts) {
+  const drawn = new WeakMap();                      // item → its box on the page
+  let at = null;                                    // the item that has, or last had, the keyboard
+  const changed = (ov, it) => { ov.refresh(it.page); opts.onChange?.(mode.items, true); drawn.get(it)?.focus({ preventScroll: true }); };
+  const remove = (ov, it) => { mode.items = mode.items.filter((i) => i !== it); ov.refresh(it.page); opts.onChange?.(mode.items); };
+  /** Arrows move a box by 10 points, with Shift they move its far corner, with Alt they go point by point. */
+  const onKey = (ov, it, e) => {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d && !["Enter", "Delete", "Backspace"].includes(e.key)) return;
+    if (e.target !== e.currentTarget) return;       // its × button
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Enter") { if (opts.onRect) opts.onRect(it.page, it.rect, {}); else opts.onEnter?.(); return; }
+    if (!d) { at = null; remove(ov, it); ov.v.focus(); return; }
+    const vp = ov.v.pageView(it.page).viewport, step = (e.altKey ? 1 : 10) * vp.scale, least = 4 * vp.scale;
+    const a = vp.convertToViewportPoint(it.rect[0], it.rect[1]), b = vp.convertToViewportPoint(it.rect[2], it.rect[3]);
+    let [l, t, r, m] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+    const within = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+    if (e.shiftKey) { r = within(r + d[0] * step, l + least, vp.width); m = within(m + d[1] * step, t + least, vp.height); }
+    else {
+      const dx = within(d[0] * step, -l, vp.width - r), dy = within(d[1] * step, -t, vp.height - m);
+      l += dx; r += dx; t += dy; m += dy;
+    }
+    it.rect = norm(vp.convertToPdfPoint(l, t), vp.convertToPdfPoint(r, m));
+    changed(ov, it);
+  };
   const mode = {
     name: opts.name,
     draw: true,
@@ -143,20 +174,29 @@ export function rectMode(opts) {
       for (const it of mode.items) {
         if (it.page !== page) continue;
         const b = ov.box(page, it.rect, it.cls || opts.cls);
+        if (!it.preview) {
+          const [x0, y0, x1, y1] = it.rect;
+          b.tabIndex = 0;
+          b.setAttribute("role", "group");
+          b.setAttribute("aria-label", `Box on page ${page}, ${Math.round(x1 - x0)} by ${Math.round(y1 - y0)} points`);
+          b.addEventListener("keydown", (e) => onKey(ov, it, e));
+          b.addEventListener("focus", () => { at = it; });
+          drawn.set(it, b);
+        }
         if (opts.removable && !it.preview) {
           const x = ov.el("button", "pdfe-x");
           x.textContent = "×";
           x.title = "Remove";
+          x.setAttribute("aria-label", "Remove this box");
           x.addEventListener("pointerdown", (e) => e.stopPropagation());
           x.addEventListener("click", (e) => {
             e.stopPropagation();
-            mode.items = mode.items.filter((i) => i !== it);
-            ov.refresh(page);
-            opts.onChange?.(mode.items);
+            remove(ov, it);
           });
           b.append(x);
         }
         layer.append(b);
+        if (it === at && ov.focusLost) b.focus({ preventScroll: true });
       }
     },
     onRect(ov, page, rect, info) {
@@ -168,6 +208,17 @@ export function rectMode(opts) {
       mode.items.push({ page, rect });
       for (const p of new Set([...old, page])) ov.refresh(p);
       opts.onChange?.(mode.items);
+    },
+    /** Without a mouse: put a box in the middle of the current page and give it the keyboard. */
+    place(ov) {
+      const page = ov.v.currentPage, vp = ov.v.pageView(page)?.viewport;
+      if (!vp) return;
+      const old = mode.items.filter((i) => !i.preview).map((i) => i.page);
+      if (!opts.multi) mode.items = mode.items.filter((i) => i.preview);
+      const it = { page, rect: norm(vp.convertToPdfPoint(vp.width * 0.3, vp.height * 0.42), vp.convertToPdfPoint(vp.width * 0.7, vp.height * 0.58)) };
+      mode.items.push(it);
+      for (const p of old) ov.refresh(p);
+      changed(ov, it);
     },
     setItems(ov, items) {
       const pages = new Set([...mode.items, ...items].map((i) => i.page));
@@ -196,6 +247,12 @@ function cssFont(span) {
  */
 export function editTextMode(opts) {
   let editing = null; // {page, line, input, done}
+  let resume = null;  // {page, y}: the line that had the keyboard, for when its page is drawn again
+  const back = (ov, page, layer) => {
+    if (resume?.page !== page || !ov.focusLost) return;
+    const lines = [...layer.querySelectorAll(".pdfe-line")], off = (el) => Math.abs(+el.dataset.y - resume.y);
+    lines.sort((a, b) => off(a) - off(b))[0]?.focus({ preventScroll: true });
+  };
   const mode = {
     name: "edittext",
     draw: false,
@@ -209,12 +266,23 @@ export function editTextMode(opts) {
           const el = ov.box(page, line.bbox, "");
           el.className = "pdfe-line";
           el.title = "Click to edit this line";
+          el.tabIndex = 0;
+          el.dataset.y = line.bbox[1];
+          el.setAttribute("role", "button");
+          el.setAttribute("aria-label", `Edit: ${line.text}`);
+          el.addEventListener("focus", () => { resume = { page, y: line.bbox[1] }; });
+          el.addEventListener("keydown", (e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault(); e.stopPropagation();
+            mode.edit(ov, page, line, el);
+          });
           if (editing?.page === page && editing.line === line) el.classList.add("busy"), (editing.el = el);
           el.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
           el.addEventListener("click", (e) => { e.stopPropagation(); mode.edit(ov, page, line, el); });
           frag.append(el);
         }
         layer.prepend(frag);
+        back(ov, page, layer);
       }).catch(() => {});
     },
     edit(ov, page, line, el) {
@@ -225,6 +293,7 @@ export function editTextMode(opts) {
       input.type = "text";
       input.value = line.text;
       input.spellcheck = false;
+      input.setAttribute("aria-label", "Line text");
       const pos = ov.pct(page, line.bbox);
       Object.assign(input.style, pos, cssFont(span), { color: span?.color || "#000", height: pos.height, minWidth: pos.width, width: "auto" });
       const setSize = () => {
@@ -239,8 +308,12 @@ export function editTextMode(opts) {
       input.addEventListener("input", setSize);
       input.addEventListener("pointerdown", (e) => e.stopPropagation());
       input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") { e.preventDefault(); mode.finish(true); }
-        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); mode.finish(false); }
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault(); e.stopPropagation();
+        const from = editing?.el;
+        mode.finish(e.key === "Enter");
+        resume = { page, y: line.bbox[1] };
+        from?.focus({ preventScroll: true });
       });
       // Click-away commits. A blur caused by pdf.js re-rendering the page (zoom) is not a click-away.
       input.addEventListener("blur", () => setTimeout(() => {

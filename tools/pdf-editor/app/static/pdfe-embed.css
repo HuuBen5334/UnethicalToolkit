@@ -1,4 +1,36 @@
 /* Loaded into the pdf.js viewer iframe by pdfe-embed.js. Opening, saving and printing belong to the parent app. */
+
+:root {
+  /* pdf.js's own colours, matched to app.css */
+  --main-color: light-dark(#1b1b1a, #ececef);
+  --body-bg-color: light-dark(#dcdcda, #141416);
+  --toolbar-bg-color: light-dark(#f6f6f5, #222225);
+  --sidebar-toolbar-bg-color: light-dark(#f6f6f5, #222225);
+  --toolbar-border-color: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.07));
+  --field-bg-color: light-dark(#ffffff, #2a2a2e);
+  --field-border-color: light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.16));
+  --doorhanger-bg-color: light-dark(#ffffff, #2a2a2e);
+  --progressBar-color: light-dark(#0b62cf, #2f6bd6);
+
+  /* what the parent draws on a page: paper is white in light and dark */
+  --pdfe-accent: #0b62cf;
+  --pdfe-accent-wash: rgb(11 98 207 / 0.1);
+  --pdfe-red: #b42318;
+  --pdfe-red-wash: rgb(180 35 24 / 0.16);
+  --pdfe-paper: #ffffff;
+  --pdfe-ink: #000000;
+  --pdfe-veil: rgb(0 0 0 / 0.25);
+  --pdfe-hair: 1px;
+  --pdfe-line: 2px;
+  --pdfe-focus: 3px;
+  --pdfe-radius: 1px;
+  --pdfe-x: 18px;
+  --pdfe-x-out: -10px;
+  --pdfe-far: 9999px;
+  --pdfe-far-in: -9999px;
+  --pdfe-min: 40px;
+}
+
 #printButton, #downloadButton, #secondaryOpenFile, #secondaryPrint, #secondaryDownload,
 #viewBookmark, #viewBookmarkSeparator, #viewsManagerAddFileButton { display: none !important; }
 
@@ -8,17 +40,19 @@ body.pdfe-mode .pdfe-layer { pointer-events: auto; cursor: crosshair; }
 body.pdfe-mode-edittext .pdfe-layer { cursor: default; }
 body.pdfe-mode .textLayer, body.pdfe-mode .annotationEditorLayer { pointer-events: none !important; }
 
-.pdfe-box { position: absolute; box-sizing: border-box; pointer-events: none; }
-.pdfe-box.draft { border: 1.5px dashed #0a64d8; background: rgba(10, 100, 216, 0.10); }
-.pdfe-box.redact { border: 2px solid #e0201a; background: rgba(224, 32, 26, 0.18); pointer-events: auto; }
-.pdfe-box.redact.preview { border-style: dashed; background: rgba(224, 32, 26, 0.12); pointer-events: none; }
-.pdfe-box.crop { border: 2px dashed #0a64d8; background: rgba(10, 100, 216, 0.08); outline: 9999px solid rgba(0, 0, 0, 0.25); clip-path: inset(-9999px); }
-.pdfe-box.place { border: 2px dashed #0a64d8; background: rgba(10, 100, 216, 0.08); }
-.pdfe-box .pdfe-x { position: absolute; top: -9px; right: -9px; width: 16px; height: 16px; border-radius: 50%; border: 0; background: #e0201a; color: #fff;
-  font: 700 11px/16px -apple-system, sans-serif; text-align: center; padding: 0; cursor: pointer; pointer-events: auto; }
+.pdfe-box { position: absolute; box-sizing: border-box; pointer-events: none; border: var(--pdfe-line) dashed var(--pdfe-accent); background: var(--pdfe-accent-wash); }
+.pdfe-box.redact { border: var(--pdfe-line) solid var(--pdfe-red); background: var(--pdfe-red-wash); pointer-events: auto; }
+.pdfe-box.redact.preview { border-style: dashed; pointer-events: none; }
+.pdfe-box.crop { outline: var(--pdfe-far) solid var(--pdfe-veil); clip-path: inset(var(--pdfe-far-in)); }
+.pdfe-box:focus-visible { box-shadow: 0 0 0 var(--pdfe-line) var(--pdfe-paper), 0 0 0 calc(var(--pdfe-line) + var(--pdfe-focus)) var(--pdfe-accent); }
+.pdfe-box:focus-visible:not(.crop) { outline: none; }
+.pdfe-box .pdfe-x { position: absolute; top: var(--pdfe-x-out); right: var(--pdfe-x-out); width: var(--pdfe-x); height: var(--pdfe-x); padding: 0; border: 0; border-radius: 50%;
+  background: var(--pdfe-red); color: var(--pdfe-paper); font: 700 calc(var(--pdfe-x) * 0.65) / var(--pdfe-x) system-ui, sans-serif; text-align: center; cursor: pointer; pointer-events: auto; }
+.pdfe-box .pdfe-x:focus-visible { outline: var(--pdfe-focus) solid var(--pdfe-accent); }
 
-.pdfe-line { position: absolute; box-sizing: border-box; cursor: text; border-radius: 1px; }
-.pdfe-line:hover { outline: 1px solid #0a64d8; background: rgba(10, 100, 216, 0.08); }
-.pdfe-line.busy { outline: 1px dashed #0a64d8; background: rgba(10, 100, 216, 0.12); }
-.pdfe-edit { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; border: 1px solid #0a64d8; outline: 2px solid rgba(10, 100, 216, 0.35);
-  background: #fff; color: #000; z-index: 2; white-space: pre; line-height: 1; min-width: 40px; }
+.pdfe-line { position: absolute; box-sizing: border-box; cursor: text; border-radius: var(--pdfe-radius); }
+.pdfe-line:hover { outline: var(--pdfe-hair) solid var(--pdfe-accent); background: var(--pdfe-accent-wash); }
+.pdfe-line:focus-visible { outline: var(--pdfe-focus) solid var(--pdfe-accent); }
+.pdfe-line.busy { outline: var(--pdfe-hair) dashed var(--pdfe-accent); background: var(--pdfe-accent-wash); }
+.pdfe-edit { position: absolute; box-sizing: border-box; margin: 0; padding: 0 var(--pdfe-line); border: var(--pdfe-hair) solid var(--pdfe-accent); outline: var(--pdfe-line) solid var(--pdfe-accent-wash);
+  background: var(--pdfe-paper); color: var(--pdfe-ink); z-index: 2; white-space: pre; line-height: 1; min-width: var(--pdfe-min); }
