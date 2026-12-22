@@ -81,7 +81,7 @@ Doc = {
 | `GET /api/docs/{id}/file` | `?v=` (cache-buster) | `application/pdf`, current version, `Cache-Control: no-store` |
 | `GET /api/docs/{id}/thumb/{page}` | `?w=180&v=` | `image/png` thumbnail `w` px wide (cache by version/page/w) |
 | `GET /api/docs/{id}/text/{page}` | — | `{page, lines: [{bbox, text, spans: [{bbox, text, font, size, color, bold, italic}]}]}` |
-| `GET /api/docs/{id}/search` | `?q=&regex=0&case=0&whole=0` | `{count, matches: [{page, text, rects: [rect]}]}` |
+| `GET /api/docs/{id}/search` | `?q=&regex=0&case=0&whole=0&wrap=0` | `{count, matches: [{page, text, rects: [rect]}]}`. `wrap=1`: matches may run over line breaks (one rect per line), as in `redact_search` |
 | `POST /api/docs/{id}/commit` | raw bytes from pdf.js `pdfDocument.saveDocument()`; header `X-PDF-Editor: 1` | `Doc`, a new version containing the viewer's annotation and form changes |
 | `POST /api/docs/{id}/op` | `{op, args}` (see Ops) | `{doc: Doc, result: {...}}` |
 | `POST /api/docs/{id}/undo` / `redo` | `{}` | `Doc` |
@@ -125,9 +125,9 @@ a clear `detail`.
 | `header_footer` | `{header?: {left, center, right}, footer?: {left, center, right}, size: 9, color: "#000000", margin: 24, font: "helv", pages?, start: 1}` | tokens `{page}`, `{pages}`, `{date}`, `{name}`; page numbers = footer center `"{page} / {pages}"` |
 | `bates` | `{prefix: "", suffix: "", start: 1, digits: 6, position: "bottom-right"\|"bottom-left"\|"bottom-center"\|"top-right"\|"top-left", size: 9, pages?}` | `result: {first, last}` |
 | `redact` | `{areas: [{page, rect}], fill: "#000000", label?: ""}` | **true** redaction: removes text, image pixels and vector art under each area. `result: {areas: n}` |
-| `redact_search` | `{query, regex: false, case: false, whole: false, pages?, fill: "#000000"}` | `result: {redacted: n}` |
+| `redact_search` | `{query, regex: false, case: false, whole: false, pages?, fill: "#000000"}` | matches may run over line breaks, not pages. `result: {redacted: n}` |
 | `flatten` | `{annotations: true, forms: true}` | burns annotations and form fields into page content |
-| `remove_annotations` | `{types?: ["Highlight", "Ink", ...]}` | none given = all, except Link and Widget |
+| `remove_annotations` | `{types?: ["Highlight", "Ink", ...]}` | none given = all, except Link and Widget. Replies go with their annotation and are counted; popups go too, uncounted |
 
 **Document**
 

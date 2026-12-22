@@ -20,9 +20,13 @@
   }, true);
 
   // pdf.js would open a dropped PDF itself (replacing this document); hand file drops to the parent.
+  // An image dragged from this page also says "Files": that one stays here. No pointer moves during a drag.
+  var own = false;
+  window.addEventListener("dragstart", function () { own = true; }, true);
+  ["dragend", "pointermove"].forEach(function (type) { window.addEventListener(type, function () { own = false; }, true); });
   function isFiles(e) {
     var t = e.dataTransfer && e.dataTransfer.types;
-    return !!t && Array.prototype.indexOf.call(t, "Files") >= 0;
+    return !own && !!t && Array.prototype.indexOf.call(t, "Files") >= 0;
   }
   ["dragenter", "dragover", "dragleave", "drop"].forEach(function (type) {
     window.addEventListener(type, function (e) {

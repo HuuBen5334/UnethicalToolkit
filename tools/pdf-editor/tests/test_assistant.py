@@ -1,4 +1,5 @@
 """AI Assistant: asking about the open PDF, saved chats. The model is faked (no Ollama needed)."""
+import asyncio
 import json
 
 import pytest
@@ -81,3 +82,84 @@ def test_scanned_pdf_without_text(client, tmp_path, fake_model):
 def test_bad_chat_ids(client):
     assert client.get("/api/chats/../../etc").status_code == 404
     assert client.get("/api/chats/zzzzzzzzzzzz").status_code == 404
+
+
+def test_chat_stays_with_its_pdf(client, tmp_path, fake_model):
+    a = open_doc(client, text_pdf(tmp_path / "a.pdf", [["Alpha"]]))
+    b = open_doc(client, text_pdf(tmp_path / "b.pdf", [["Beta"]]))
+    cid = ask(client, question="What is this?", doc_id=a["id"])[0]["id"]
+    free = ask(client, question="Hello?")[0]["id"]
+    for chat in (cid, free):
+        before = client.get(f"/api/chats/{chat}").json()
+        r = client.post("/api/assistant/ask", json={"question": "And this?", "chat_id": chat, "doc_id": b["id"]})
+        assert r.status_code == 409 and r.json()["code"] == "other_doc"
+        assert client.get(f"/api/chats/{chat}").json() == before
+    # The same PDF saved under another name, or closed and opened again, keeps its chat.
+    client.post(f"/api/docs/{a['id']}/save", json={"path": str(tmp_path / "a2.pdf")})
+    ask(client, question="Still here?", chat_id=cid, doc_id=a["id"])
+    client.post(f"/api/docs/{a['id']}/close", json={})
+    again = open_doc(client, tmp_path / "a2.pdf")
+    ask(client, question="Back?", chat_id=cid, doc_id=again["id"])
+    c = client.get(f"/api/chats/{cid}").json()
+    assert c["doc_name"] == "a2.pdf" and len(c["messages"]) == 6
+
+
+def test_stopped_answer_is_saved(client, monkeypatch):
+    def endless(messages):
+        while True:
+            yield "word "
+    monkeypatch.setattr(ollama, "chat_stream", endless)
+    body = json.dumps({"question": "Stop me half-way"}).encode()
+    sent = []
+
+    async def go():
+        gone = asyncio.Event()
+
+        async def receive():
+            if not sent:
+                sent.append(b"")
+                return {"type": "http.request", "body": body, "more_body": False}
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(m):
+            sent.append(m.get("body", b""))
+            if len(sent) > 6:
+                gone.set()
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(client.app({
+            "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1", "method": "POST",
+            "scheme": "http", "path": "/api/assistant/ask", "raw_path": b"/api/assistant/ask", "query_string": b"",
+            "root_path": "", "headers": [(b"host", b"127.0.0.1:47668"), (b"content-type", b"application/json")],
+            "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 47668), "state": {}}, receive, send), 10)
+        cid = json.loads(b"".join(sent).splitlines()[0])["id"]
+        f = client.app.state.settings.data_dir / "chats" / f"{cid}.json"
+        return json.loads(f.read_text("utf-8"))["messages"] if f.exists() else []
+
+    q, a = asyncio.run(go())
+    assert q["content"] == "Stop me half-way" and a["content"].startswith("word ")
+
+
+def test_pdf_text_is_read_under_the_reader_lock(client, tmp_path, fake_model, monkeypatch):
+    import pymupdf
+    ws = client.app.state.ws
+    d = open_doc(client, text_pdf(tmp_path / "lock.pdf", [["One"], ["Two"]]))
+    held, real = [], pymupdf.Page.get_text
+    monkeypatch.setattr(pymupdf.Page, "get_text",
+                        lambda *a, **k: (held.append(ws.reader.lock._is_owned()), real(*a, **k))[1])
+    ask(client, question="What?", doc_id=d["id"])
+    assert held == [True, True]
+
+
+def test_chat_deleted_while_answering_stays_deleted(client, monkeypatch):
+    monkeypatch.setattr(ollama, "chat_stream", lambda m: iter(["hi"]))
+    cid = ask(client, question="First")[0]["id"]
+
+    def deleted_meanwhile(messages):
+        yield "one "
+        assert client.post(f"/api/chats/{cid}/delete", json={}).status_code == 200
+        yield "two"
+    monkeypatch.setattr(ollama, "chat_stream", deleted_meanwhile)
+    ask(client, question="Second", chat_id=cid)
+    assert client.get(f"/api/chats/{cid}").status_code == 404

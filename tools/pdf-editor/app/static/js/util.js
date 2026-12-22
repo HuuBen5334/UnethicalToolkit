@@ -56,6 +56,8 @@ export function fmtBytes(n) {
 
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A path for a box that is cut at its start (direction: rtl): kept left to right, folder by folder, whatever the script. */
+export const pathText = (p) => h("bdi", { dir: "ltr" }, String(p).replace(/[\\/]/g, "$&\u200E"));
 export const basename = (p) => String(p || "").split(/[\\/]/).pop();
 // Shortcuts: ⌘ on macOS, Ctrl elsewhere (Workbench on Windows, browsers on Windows/Linux).
 export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

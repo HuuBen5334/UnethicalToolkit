@@ -475,20 +475,47 @@ def op_watermark(doc, a, ctx):
 
 # ---- redaction ---------------------------------------------------------------------------
 
-def _delete_annot(page, xref: int) -> None:
-    """Delete an annotation and its popup, which MuPDF finds only through /Popup."""
+def _reference_annots(doc, pages) -> None:
+    """Give annotations written directly in /Annots an object of their own: PyMuPDF
+    finds annotations by object number. Call it before loading the pages."""
+    mu, pdf = pymupdf.mupdf, pymupdf._as_pdf_document(doc)
+    for p in pages:
+        annots = mu.pdf_dict_get(mu.pdf_lookup_page_obj(pdf, p), mu.PDF_ENUM_NAME_Annots)
+        for i in range(mu.pdf_array_len(annots)):
+            an = mu.pdf_array_get(annots, i)
+            if mu.pdf_is_dict(an) and not mu.pdf_is_indirect(an):
+                mu.pdf_array_put(annots, i, mu.pdf_add_object(pdf, an))
+
+
+def _delete_annots(page, xrefs: list[int]) -> int:
+    """Delete annotations, all replies to them and their popups. Returns how many went, popups aside."""
     doc = page.parent
-    for x, kind, _ in page.annot_xrefs():
-        if kind == pymupdf.PDF_ANNOT_POPUP and doc.xref_get_key(x, "Parent") == ("xref", f"{xref} 0 R"):
-            doc.xref_set_key(xref, "Popup", f"{x} 0 R")
-    page.delete_annot(page.load_annot(xref))
+    kinds = {x: kind for x, kind, _ in page.annot_xrefs()}
+
+    def target(x: int, key: str) -> int:
+        kind, v = doc.xref_get_key(x, key)
+        return int(v.split()[0]) if kind == "xref" else 0
+
+    replies = defaultdict(list)
+    for x in kinds:
+        replies[target(x, "IRT")].append(x)
+    gone = list(dict.fromkeys(xrefs))
+    for x in gone:                              # grows: replies to replies
+        gone += [k for k in replies[x] if k not in gone]
+    for x, kind in kinds.items():               # MuPDF finds a popup only through /Popup
+        if kind == pymupdf.PDF_ANNOT_POPUP and (parent := target(x, "Parent")) in gone:
+            doc.xref_set_key(parent, "Popup", f"{x} 0 R")
+    for x in gone:                              # unlinked, or PyMuPDF deletes direct replies along with it
+        doc.xref_set_key(x, "IRT", "null")
+    for x in gone:
+        page.delete_annot(page.load_annot(x))
+    return len(gone)
 
 
 def _scrub_annots(page, rects) -> None:
     """Annotations, links and form fields under redaction areas go too."""
-    for xref in [an.xref for an in page.annots() if any(an.rect.intersects(r) for r in rects)
-                 and an.type[0] != pymupdf.PDF_ANNOT_REDACT]:
-        _delete_annot(page, xref)
+    _delete_annots(page, [an.xref for an in page.annots() if any(an.rect.intersects(r) for r in rects)
+                          and an.type[0] != pymupdf.PDF_ANNOT_REDACT])
     for lnk in page.get_links():
         if any(pymupdf.Rect(lnk["from"]).intersects(r) for r in rects):
             page.delete_link(lnk)
@@ -523,6 +550,7 @@ def op_redact(doc, a, ctx):
             raise ApiError(400, "Each area must be {page, rect}.")
         pno = page_index(ar, doc)
         by_page[pno].append(rect_to_page(doc[pno], _rect(ar.get("rect"))))
+    _reference_annots(doc, by_page)
     for pno, rects in by_page.items():
         _true_redact(doc[pno], rects, rgb, label)
     return {"areas": len(areas)}, f"Redacted {plural(len(areas), 'area')}"
@@ -533,13 +561,15 @@ def op_redact_search(doc, a, ctx):
     rx = textlayer.compile_query(query, _bool(a, "regex", False), _bool(a, "case", False), _bool(a, "whole", False))
     rgb = parse_color(a.get("fill"), "#000000")
     total = 0
-    for p in parse_pages(a.get("pages"), doc.page_count):
+    pages = parse_pages(a.get("pages"), doc.page_count)
+    _reference_annots(doc, pages)
+    for p in pages:
         page = doc[p]
-        matches = textlayer.find_matches(page, rx)
+        matches = textlayer.find_wrapped(page, rx)
         if not matches:
             continue
-        boxes = []
-        for m in matches:
+        pieces, boxes = [m for _, parts in matches for m in parts], []
+        for m in pieces:
             r = pymupdf.Rect(m.rect)
             first = next((c for c in m.chars if not c[0].isspace()), m.chars[0])
             if abs(m.dir[0]) > 0.99:     # horizontal: keep the box off the neighbouring lines
@@ -548,7 +578,7 @@ def op_redact_search(doc, a, ctx):
                     r.y0, r.y1 = max(r.y0, oy - size * 0.95), min(r.y1, oy + size * 0.28)
             boxes.append(r)
         # 1) remove exactly the matched glyphs; 2) paint boxes and clear images/vector art under them
-        textlayer.remove_glyphs(page, [r for m in matches for r in textlayer.glyph_bands(m.chars, m.dir)])
+        textlayer.remove_glyphs(page, [r for m in pieces for r in textlayer.glyph_bands(m.chars, m.dir)])
         _true_redact(page, boxes, rgb, text=False)
         total += len(matches)
     return {"redacted": total}, f"Redacted {plural(total, 'match', 'matches')} of “{query}”"
@@ -575,10 +605,9 @@ def op_remove_annotations(doc, a, ctx):
         raise ApiError(400, "“types” must be a list of annotation types, e.g. [\"Highlight\", \"Ink\"].")
     want = {t.lower() for t in types} if types else None
     removed = 0
+    _reference_annots(doc, range(doc.page_count))
     for page in doc:
-        for xref in [an.xref for an in page.annots() if want is None or an.type[1].lower() in want]:
-            _delete_annot(page, xref)
-            removed += 1
+        removed += _delete_annots(page, [an.xref for an in page.annots() if want is None or an.type[1].lower() in want])
         if want and "link" in want:
             for lnk in page.get_links():
                 page.delete_link(lnk)
@@ -889,10 +918,12 @@ def op_sanitize(src, dst, a, ctx):
                         del page.obj[k]
                         removed["xmp"] += 1
             annots = page.obj.get("/Annots")
-            if annots is None:
+            if not isinstance(annots, pikepdf.Array):
                 continue
             keep = []
             for an in annots:
+                if not isinstance(an, pikepdf.Dictionary):
+                    continue
                 why, popup = doomed(an), an.get("/Subtype") == "/Popup"
                 owner = an.get("/Parent" if popup else "/IRT")
                 orphan = doomed(owner)
