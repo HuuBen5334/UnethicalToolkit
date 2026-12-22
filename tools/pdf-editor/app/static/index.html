@@ -19,60 +19,67 @@
 <body>
 <header id="toolbar">
   <div class="group">
-    <button data-cmd="open" title="Open… (⌘O)">Open</button>
-    <button data-cmd="save" title="Save (⌘S)">Save</button>
-    <button data-cmd="saveAs" title="Save As… (⇧⌘S)">Save As</button>
-    <button data-cmd="print" title="Print (⌘P)">Print</button>
+    <button class="quiet" data-cmd="open" title="Open… (⌘O)">Open</button>
+    <button class="quiet" data-cmd="save" title="Save (⌘S)">Save</button>
+    <button class="quiet wide" data-cmd="saveAs" title="Save As… (⇧⌘S)">Save As</button>
+    <button class="quiet wide" data-cmd="print" title="Print (⌘P)">Print</button>
+  </div>
+  <div class="group wide">
+    <button class="quiet" data-cmd="undo" title="Undo (⌘Z)">Undo</button>
+    <button class="quiet" data-cmd="redo" title="Redo (⇧⌘Z)">Redo</button>
   </div>
   <div class="group">
-    <button data-cmd="undo" title="Undo (⌘Z)">Undo</button>
-    <button data-cmd="redo" title="Redo (⇧⌘Z)">Redo</button>
+    <button class="quiet wide" data-menu="pages">Pages ▾</button>
+    <button class="quiet wide" data-menu="edit">Edit ▾</button>
+    <button class="quiet wide" data-menu="protect">Protect ▾</button>
+    <button class="quiet wide" data-menu="convert">Convert ▾</button>
+    <button class="quiet" data-menu="more" id="moreBtn">More ▾</button>
   </div>
-  <div class="group" id="menus">
-    <button class="menu-btn" data-menu="pages">Pages ▾</button>
-    <button class="menu-btn" data-menu="edit">Edit ▾</button>
-    <button class="menu-btn" data-menu="protect">Protect ▾</button>
-    <button class="menu-btn" data-menu="convert">Convert ▾</button>
-  </div>
-  <div class="group">
-    <button data-cmd="organize" id="organizeBtn" title="Organize pages">Organize</button>
-  </div>
+  <button class="quiet wide" data-cmd="organize" id="organizeBtn" aria-pressed="false" title="See, move and delete pages">Organize</button>
   <div class="spacer"></div>
-  <div id="msg" aria-live="polite"></div>
-  <div id="spinner" class="spin" hidden title="Working…"></div>
-  <div class="group">
-    <button data-cmd="assistant" class="ai-btn" title="AI Assistant (⌘J)">✦ AI Assistant</button>
-  </div>
+  <button class="quiet" data-cmd="assistant" id="assistantBtn" aria-expanded="false" aria-controls="assistant" title="AI Assistant (⌘J)">AI Assistant</button>
 </header>
-<nav id="tabs" role="tablist"></nav>
+<nav id="tabs" role="tablist" aria-label="Open documents"></nav>
 <div id="body">
   <main id="main">
     <div id="viewers"></div>
     <div id="organize" hidden></div>
     <div id="empty" hidden>
       <div class="start">
-        <div class="start-open">
-          <button data-cmd="open" class="primary big">Open PDF…</button>
-          <p class="hint">or drop PDFs here</p>
-        </div>
-        <div class="start-cols">
-          <section class="start-list"><h4>Recent files</h4><div id="recent"></div></section>
-          <section class="start-list"><h4>Chats <a id="startNewChat">New chat</a></h4><div id="chats"></div></section>
-        </div>
+        <section aria-labelledby="recentTitle">
+          <header>
+            <h1 id="recentTitle">Recent files</h1>
+            <span class="note">Drop PDFs anywhere, or</span>
+            <button data-cmd="open" class="primary" id="startOpen">Open PDF…</button>
+          </header>
+          <div id="recent"></div>
+        </section>
+        <section aria-labelledby="chatsTitle">
+          <header>
+            <h2 id="chatsTitle">Chats</h2>
+            <button class="link" id="startNewChat">New chat</button>
+          </header>
+          <div id="chats"></div>
+        </section>
       </div>
     </div>
     <div id="modebar" hidden></div>
+    <div id="details" role="dialog" aria-label="Document details" tabindex="-1" hidden></div>
   </main>
-  <aside id="panel" hidden>
-    <div class="panel-head"><span id="panelTitle"></span><button class="ghost" id="panelClose" title="Close (Esc)">×</button></div>
+  <aside id="panel" aria-labelledby="panelTitle" hidden>
+    <div class="side-head"><h2 id="panelTitle" tabindex="-1"></h2><button class="quiet" id="panelClose" aria-label="Close" title="Close (Esc)">×</button></div>
     <div id="panelBody"></div>
-    <div class="panel-foot" id="panelFoot"></div>
+    <div id="panelFoot"></div>
   </aside>
-  <aside id="assistant" hidden></aside>
+  <aside id="assistant" aria-label="AI Assistant" hidden></aside>
 </div>
 <footer id="status">
-  <span id="stPages"></span><span id="stSize"></span><span id="stFile"></span><span id="stVer"></span><span id="stSaved"></span><span id="stPath" class="grow"></span>
+  <span id="stPages"></span><span id="stSaved"></span><span id="stLock"></span>
+  <div id="spinner" class="spin" hidden title="Working…"></div>
+  <div id="msg" aria-live="polite"></div>
+  <button class="quiet small" id="detailsBtn" aria-expanded="false" aria-controls="details" hidden>Details</button>
 </footer>
+<div id="live" class="live" aria-live="polite"></div>
 <div id="drop">Drop PDFs to open</div>
 <div id="menuHost"></div>
 </body>

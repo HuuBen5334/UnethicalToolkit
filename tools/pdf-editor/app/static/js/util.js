@@ -29,7 +29,7 @@ export const $ = (id) => document.getElementById(id);
 
 const PROPS = new Set(["value", "checked", "selected", "disabled", "hidden", "textContent", "indeterminate", "multiple", "htmlFor"]);
 
-/** h("div.cls#id", {attrs/props/on*}, ...children). Strings become text nodes. */
+/** h("div.cls#id", {attrs/props/on*, vars: {custom property: value}}, ...children). Strings become text nodes. */
 export function h(sel, attrs, ...kids) {
   const m = sel.match(/^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i);
   const el = document.createElement(m[1] || "div");
@@ -39,13 +39,18 @@ export function h(sel, attrs, ...kids) {
     if (v === undefined || v === null || v === false) continue;
     if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
     else if (k === "class") el.className = v;
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "vars") setVars(el, v);
     else if (PROPS.has(k)) el[k] = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
   for (const c of kids.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : String(c));
   return el;
 }
+
+/** Hand measured positions and sizes to the stylesheet. */
+export function setVars(el, vars) { for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v); }
+/** Tell a screen reader what changed. */
+export function say(text) { $("live").textContent = text; }
 
 export function fmtBytes(n) {
   if (n == null) return "";
@@ -102,7 +107,7 @@ export function describePages(pages) {
 
 function modal(build) {
   return new Promise((resolve) => {
-    const dlg = h("dialog");
+    const dlg = h("dialog", { "aria-labelledby": "dialogTitle" });
     let done = false;
     const finish = (v) => { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(v); };
     build(dlg, finish);
@@ -117,17 +122,17 @@ function modal(build) {
 export function ask(title, text, buttons, cancelValue = null) {
   return modal((dlg, finish) => {
     dlg._cancelValue = cancelValue;
-    dlg.append(...[h("h3", title), text ? h("p", text) : null,
+    dlg.append(...[h("h2#dialogTitle", title), text ? h("p", text) : null,
       h("div.btns", buttons.map((b) => h("button", { class: [b.primary && "primary", b.danger && "danger", b.left && "left"].filter(Boolean).join(" "), onclick: () => finish(b.value) }, b.label)))].filter(Boolean));
   });
 }
 
 export function promptText(title, text, { value = "", password = false, okLabel = "OK", error = "" } = {}) {
   return modal((dlg, finish) => {
-    const input = h("input", { type: password ? "password" : "text", value, autocomplete: "off" });
+    const input = h("input", { type: password ? "password" : "text", value, autocomplete: "off", "aria-label": title });
     const ok = () => finish(input.value);
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } });
-    dlg.append(...[h("h3", title), text ? h("p", text) : null, error ? h("div.err", error) : null, input,
+    dlg.append(...[h("h2#dialogTitle", title), text ? h("p", text) : null, error ? h("p.err", { role: "alert" }, error) : null, input,
       h("div.btns", h("button", { onclick: () => finish(null) }, "Cancel"), h("button.primary", { onclick: ok }, okLabel))].filter(Boolean));
   });
 }

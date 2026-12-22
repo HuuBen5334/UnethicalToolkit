@@ -1,5 +1,5 @@
 // Tool registry: every menu command and its options panel. Add a tool = add a function here + a menu entry.
-import { api, h, esc, fmtBytes, basename, stem, parseRanges, describePages, ask, promptText, keyLabel } from "./util.js";
+import { $, api, h, fmtBytes, basename, stem, parseRanges, describePages, ask, promptText, keyLabel } from "./util.js";
 import { panel, F, values } from "./panel.js";
 import { rectMode, editTextMode } from "./overlay.js";
 
@@ -22,6 +22,22 @@ function apply(ctx, fn, { keepOpen = false } = {}) {
       if (e?.message) ctx.msg(e.message, "err");
     } finally { running = false; }
   };
+}
+
+/** A list the user puts in order: up, down, remove. `items` is changed in place. */
+function orderList(items, { name, title, extra, none }) {
+  const list = h("ul.list");
+  const render = (key) => {
+    const button = (glyph, word, i, on, fn) => h("button.quiet.small", { "aria-disabled": on ? null : "true", title: word, "data-key": `${word} ${i}`, "aria-label": `${word}: ${name(items[i])}`, onclick: () => { if (on) fn(); } }, glyph);
+    const swap = (i, to, word) => { [items[i], items[to]] = [items[to], items[i]]; render(`${word} ${to}`); };
+    list.replaceChildren(...(items.length ? items.map((it, i) => h("li.li", h("span.t.cut", { title: title(it) }, name(it)), extra?.(it),
+      button("↑", "Move up", i, i > 0, () => swap(i, i - 1, "Move up")),
+      button("↓", "Move down", i, i < items.length - 1, () => swap(i, i + 1, "Move down")),
+      button("×", "Remove", i, true, () => { items.splice(i, 1); render(`Remove ${Math.min(i, items.length - 1)}`); }))) : [h("li.none", none)]));
+    if (key) ([...list.querySelectorAll("button")].find((b) => b.dataset.key === key) || $("panelTitle")).focus();
+  };
+  render();
+  return { el: list, render };
 }
 
 const ptRect = (r) => `${Math.round(r[2] - r[0])} × ${Math.round(r[3] - r[1])} pt`;
@@ -71,7 +87,7 @@ export const TOOLS = {
         const args = { after: after.get(), path };
         if (pages.get().trim()) args.pages = parseRanges(pages.get(), 1e6);
         for (;;) {
-          try { return await ctx.op("insert_file", args, "Inserting pages…", { quiet: true }); }
+          try { return await ctx.op("insert_file", args, "Inserting pages…"); }
           catch (e) {
             if (e.code !== "password_required") throw e;
             const pw = await promptText(`“${basename(path)}” is password-protected`, "Enter its password to insert its pages.", { password: true, error: args.password ? "Wrong password." : "" });
@@ -118,7 +134,7 @@ export const TOOLS = {
     const m = { top: F.num("Top", 0, { min: 0, step: "any" }), right: F.num("Right", 0, { min: 0, step: "any" }), bottom: F.num("Bottom", 0, { min: 0, step: "any" }), left: F.num("Left", 0, { min: 0, step: "any" }) };
     const marginBox = h("div.fld", F.row(m.top, m.bottom).el, F.row(m.left, m.right).el, unit.el);
     const pages = F.pages(ctx, "all");
-    const mode = rectMode({ name: "crop", cls: "crop", multi: false, onChange: (items) => {
+    const mode = rectMode({ name: "crop", cls: "crop", multi: false, onEnter: () => panel.focusAction(), onChange: (items) => {
       const it = items.at(-1);
       method.inputs[0].checked = true; sync();
       info.set(it ? `Page ${it.page}: ${ptRect(it.rect)} at (${Math.round(it.rect[0])}, ${Math.round(it.rect[1])})` : "");
@@ -153,7 +169,7 @@ export const TOOLS = {
         .then((r) => { if (r?.fallback) ctx.msg(`Used ${r.font_used} (original font lacks some characters)`); })
         .catch(() => {}),
     });
-    ctx.startMode(mode, { label: "Edit Text", hint: "Click a line to edit · Enter applies · Esc cancels" });
+    ctx.startMode(mode, { label: "Edit Text", hint: "Click a line, or Tab to it and press Enter · Enter applies · Esc cancels" });
   },
   findReplace(ctx) {
     const find = F.text("Find", ""), repl = F.text("Replace with", "");
@@ -165,7 +181,7 @@ export const TOOLS = {
       const r = await search(ctx, q, regex.get(), cs.get(), whole.get(), pages.get());
       out.set(r.count ? `${r.count} match${r.count === 1 ? "" : "es"} on page${r.pages.length === 1 ? "" : "s"} ${describePages(r.pages)}` : "No matches");
     };
-    panel.open({ title: "Find & Replace Text", body: [find, repl, cs, whole, regex, pages, out,
+    panel.open({ title: "Find & Replace Text", body: [find, repl, pages, F.more(cs, whole, regex), out,
       F.note("Replaced text keeps the original font, size and color when the embedded font has the needed characters; otherwise the closest standard font is used.")],
       buttons: [{ label: "Count", onclick: apply(ctx, preview, { keepOpen: true }) },
         { label: "Replace All", primary: true, onclick: apply(ctx, async () => {
@@ -185,7 +201,8 @@ export const TOOLS = {
     const t = ctx.tab();
     const mode = rectMode({ name: "place", cls: "place", multi: false,
       clickRect: (p) => [p[0], p[1] - 40, p[0] + 220, p[1]],
-      onChange: (items) => { const it = items.at(-1); info.set(it ? `Page ${it.page} · box ${ptRect(it.rect)}` : ""); text.input.focus(); } });
+      onEnter: () => text.input.focus(),
+      onChange: (items, byKey) => { const it = items.at(-1); info.set(it ? `Page ${it.page} · box ${ptRect(it.rect)}` : ""); if (!byKey) text.input.focus(); } });
     info.set("Drag a box on the page (or click to place one).");
     ctx.startMode(mode, { label: "Add Text", hint: "Drag a text box on the page", onExit: () => panel.close() });
     panel.open({ title: "Add Text Box", body: [info, text, F.row(font, size), F.row(align, color),
@@ -260,7 +277,7 @@ export const TOOLS = {
     const size = F.num("Size", 9, { min: 4, max: 72, step: "any" }), color = F.color("Color", "#000000");
     const margin = F.num("Margin (pt)", 24, { min: 0, max: 300 }), start = F.num("First number", 1, { min: 0 });
     const pages = F.pages(ctx, "all");
-    panel.open({ title: "Header & Footer", body: [pre, hd.left, hd.center, hd.right, F.hr(), ft.left, ft.center, ft.right,
+    panel.open({ title: "Header & Footer", body: [pre, hd.left, hd.center, hd.right, ft.left, ft.center, ft.right,
       F.note("Tokens: {page} {pages} {date} {name}"), F.row(font, size), F.row(margin, start), color, pages], buttons: [cancelBtn,
       { label: "Apply", primary: true, onclick: apply(ctx, () => {
         const get = (s) => ({ left: s.left.get(), center: s.center.get(), right: s.right.get() });
@@ -316,7 +333,7 @@ export const TOOLS = {
     const TYPES = ["Highlight", "Underline", "StrikeOut", "Squiggly", "FreeText", "Ink", "Square", "Circle", "Line", "Polygon", "PolyLine", "Stamp", "Text", "Caret", "FileAttachment", "Redact"];
     const which = F.radios("Remove", [["all", "All annotations (keeps links and form fields)"], ["some", "Only these types:"]], "all");
     const checks = TYPES.map((t) => [t, F.check(t === "Text" ? "Text (sticky notes)" : t, true)]);
-    const box = h("div.fld", { style: { paddingLeft: "20px" } }, checks.map(([, c]) => c.el));
+    const box = h("div.fld.under", checks.map(([, c]) => c.el));
     const sync = () => { box.hidden = which.get() !== "some"; };
     which.onChange(sync); sync();
     panel.open({ title: "Remove Annotations", body: [which, box], buttons: [cancelBtn,
@@ -334,21 +351,25 @@ export const TOOLS = {
   redact(ctx) {
     if (ctx.modeName() === "redact") return ctx.stopMode();
     const t = ctx.tab();
-    const list = h("div.list"), fill = F.color("Fill color", "#000000");
+    const list = h("ul.list"), fill = F.color("Fill color", "#000000");
     const btnRef = {};
-    const mode = rectMode({ name: "redact", cls: "redact", multi: true, removable: true, onChange: () => renderList() });
+    const mode = rectMode({ name: "redact", cls: "redact", multi: true, removable: true, onEnter: () => panel.focusAction(), onChange: () => renderList() });
     const renderList = () => {
       const items = mode.items;
-      list.replaceChildren(...(items.length ? items.map((it) => h("div.li",
-        h("a.t", { onclick: () => ctx.goToPage(it.page) }, `Page ${it.page} · ${ptRect(it.rect)}`),
-        h("button.small", { onclick: () => { mode.setItems(ctx.overlay(), mode.items.filter((x) => x !== it)); renderList(); } }, "×")))
-        : [h("div.empty", "Drag over text, images or drawings on the page to mark areas.")]));
-      if (btnRef.btn) { btnRef.btn.textContent = `Apply ${items.length} Redaction${items.length === 1 ? "" : "s"}`; btnRef.btn.disabled = !items.length; }
+      list.replaceChildren(...(items.length ? items.map((it) => h("li.li",
+        h("button.link.t", { title: "Go to this page", onclick: () => ctx.goToPage(it.page) }, `Page ${it.page} · ${ptRect(it.rect)}`),
+        h("button.quiet.small", { title: "Remove", "aria-label": `Remove the area on page ${it.page}`, onclick: () => { mode.setItems(ctx.overlay(), mode.items.filter((x) => x !== it)); renderList(); (list.querySelector("button") || $("panelTitle")).focus(); } }, "×")))
+        : [h("li.none", "Drag over text, images or drawings on the page to mark areas.")]));
+      const b = btnRef.btn;
+      if (!b) return;
+      if (!items.length && b === document.activeElement) $("panelTitle").focus();
+      b.textContent = `Apply ${items.length} Redaction${items.length === 1 ? "" : "s"}`;
+      b.disabled = !items.length;
     };
     ctx.startMode(mode, { label: "Redact", hint: "Drag over content to mark it", onExit: () => panel.close() });
     panel.open({ title: "Redact Areas", onClose: () => ctx.stopMode("redact"), body: [
-      F.warn(keyLabel("Redaction permanently removes the text, image pixels and vector art under each area. You can undo (⌘Z) until you save — once saved, the content is gone for good.")),
-      { el: list }, fill], buttons: [{ label: "Clear", onclick: () => { mode.setItems(ctx.overlay(), []); renderList(); } },
+      F.warn(keyLabel("Redaction permanently removes the text, image pixels and vector art under each area. You can undo (⌘Z) until you save. Once saved, the content is gone for good.")),
+      { el: list }, F.more(fill)], buttons: [{ label: "Clear", onclick: () => { mode.setItems(ctx.overlay(), []); renderList(); } },
       { label: "Apply Redactions", danger: true, ref: btnRef, onclick: apply(ctx, async () => {
         const n = mode.items.length;
         if (!n) throw new Error("Mark at least one area");
@@ -368,8 +389,8 @@ export const TOOLS = {
       "Credit card": String.raw`\b(?!(?:\d+\n){2})(?:\d[ -]?){12,18}\d\b`,
       Dates: String.raw`\b(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,2},? \d{4})\b`,
     };
-    const presetRow = h("div.row", Object.entries(PRESETS).map(([k, v]) => h("button.small", { onclick: () => { q.input.value = v; regex.input.checked = true; cs.input.checked = false; whole.input.checked = false; } }, k)));
-    const pages = F.pages(ctx, "all"), fill = F.color("Fill color", "#000000"), out = F.result();
+    const pages = F.pages(ctx, "all"), fill = F.color("Fill color", "#000000"), out = F.result(), more = F.more(regex, cs, whole, fill);
+    const presetRow = h("div.row", Object.entries(PRESETS).map(([k, v]) => h("button.small", { onclick: () => { q.input.value = v; regex.input.checked = true; cs.input.checked = false; whole.input.checked = false; more.show(); } }, k)));
     const t = ctx.tab();
     const mode = rectMode({ name: "redact", cls: "redact", multi: true });
     mode.draw = false;
@@ -382,7 +403,7 @@ export const TOOLS = {
       if (r.pages.length && !r.pages.includes(ctx.current())) ctx.goToPage(r.pages[0]);
       return r;
     };
-    panel.open({ title: "Search & Redact", onClose: () => ctx.stopMode("redact"), body: [q, h("div.fld", h("div.lab", "Presets"), presetRow), regex, cs, whole, pages, fill, out,
+    panel.open({ title: "Search & Redact", onClose: () => ctx.stopMode("redact"), body: [q, h("div.fld", h("div.lab", "Presets"), presetRow), pages, more, out,
       F.warn(keyLabel("Redaction permanently removes the matching text (and anything under it). You can undo (⌘Z) until you save.")),
       F.note("Text split over lines is found too, unless a word breaks without a hyphen. Text split over two pages, or inside pictures, is not found: check the preview.")],
       buttons: [{ label: "Preview", onclick: apply(ctx, preview, { keepOpen: true }) },
@@ -440,16 +461,11 @@ export const TOOLS = {
     const paths = await ctx.pickOpen({ types: IMAGE_TYPES, multiple: true, title: "Choose images" });
     if (!paths.length) return;
     const items = [...paths];
-    const list = h("div.list");
-    const render = () => list.replaceChildren(...items.map((p, i) => h("div.li", h("span.t", { title: p }, basename(p)),
-      h("button.small", { disabled: i === 0, onclick: () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; render(); } }, "↑"),
-      h("button.small", { disabled: i === items.length - 1, onclick: () => { [items[i + 1], items[i]] = [items[i], items[i + 1]]; render(); } }, "↓"),
-      h("button.small", { onclick: () => { items.splice(i, 1); render(); } }, "×"))));
-    render();
+    const list = orderList(items, { name: basename, title: (p) => p, none: "Add at least one image." });
     const size = F.select("Page size", [["fit", "Fit each image"], ["letter", "US Letter"], ["a4", "A4"]], "fit");
     const margin = F.num("Margin (pt)", 0, { min: 0, max: 200 });
-    panel.open({ title: "Images to PDF", body: [{ el: list }, h("div.row", h("button", { onclick: async () => {
-      items.push(...await ctx.pickOpen({ types: IMAGE_TYPES, multiple: true, title: "Add images" })); render();
+    panel.open({ title: "Images to PDF", body: [list, h("div.row", h("button", { onclick: async () => {
+      items.push(...await ctx.pickOpen({ types: IMAGE_TYPES, multiple: true, title: "Add images" })); list.render();
     } }, "Add Images…")), size, margin], buttons: [cancelBtn,
       { label: "Create PDF", primary: true, onclick: apply(ctx, () => {
         if (!items.length) throw new Error("Add at least one image");
@@ -544,18 +560,18 @@ function bookmarksEditor(ctx) {
   const d = ctx.doc();
   let rows = d.outline.map(([level, title, page]) => ({ level, title, page }));
   let sel = rows.length ? 0 : -1;
-  const list = h("div.list", { style: { maxHeight: "none" } });
+  const list = h("ul.list");
   const render = () => {
     list.replaceChildren(...(rows.length ? rows.map((r, i) => {
-      const title = h("input", { type: "text", value: r.title });
+      const title = h("input", { type: "text", value: r.title, "aria-label": `Bookmark ${i + 1}, level ${r.level}` });
       title.addEventListener("input", () => { r.title = title.value; });
-      title.addEventListener("focus", () => { sel = i; mark(); });
-      const page = h("input", { type: "number", value: String(r.page), min: "1", max: String(d.page_count), title: "Page" });
+      const page = h("input", { type: "number", value: String(r.page), min: "1", max: String(d.page_count), title: "Page", "aria-label": `Page of ${r.title}` });
       page.addEventListener("change", () => { r.page = Math.max(1, Math.min(d.page_count, parseInt(page.value) || 1)); page.value = r.page; });
-      const go = h("button.small", { title: "Go to page", onclick: () => ctx.goToPage(r.page) }, "→");
-      const li = h("div.li", { style: { paddingLeft: 6 + (r.level - 1) * 16 + "px" }, onclick: () => { sel = i; mark(); } }, title, page, go);
+      const go = h("button.quiet.small", { title: "Go to page", "aria-label": `Go to page ${r.page}`, onclick: () => ctx.goToPage(r.page) }, "→");
+      const li = h("li.li", { vars: { "--js-level": r.level - 1 } }, title, page, go);
+      li.addEventListener("focusin", () => { sel = i; mark(); });
       return li;
-    }) : [h("div.empty", "No bookmarks. Add one for the current page.")]));
+    }) : [h("li.none", "No bookmarks. Add one for the current page.")]));
     mark();
   };
   const mark = () => [...list.children].forEach((c, i) => c.classList.toggle("sel", i === sel));
@@ -569,10 +585,10 @@ function bookmarksEditor(ctx) {
   };
   const tools = h("div.row",
     h("button.small", { onclick: add, title: "Add a bookmark for the current page after the selected one" }, "+ Current Page"),
-    h("button.small", { title: "Move up", onclick: act(() => { if (sel > 0) { [rows[sel - 1], rows[sel]] = [rows[sel], rows[sel - 1]]; sel--; } }) }, "↑"),
-    h("button.small", { title: "Move down", onclick: act(() => { if (sel < rows.length - 1) { [rows[sel + 1], rows[sel]] = [rows[sel], rows[sel + 1]]; sel++; } }) }, "↓"),
-    h("button.small", { title: "Outdent", onclick: act((r) => { r.level = Math.max(1, r.level - 1); }) }, "←"),
-    h("button.small", { title: "Indent", onclick: act((r) => { r.level += 1; }) }, "→"),
+    h("button.small", { title: "Move up", "aria-label": "Move up", onclick: act(() => { if (sel > 0) { [rows[sel - 1], rows[sel]] = [rows[sel], rows[sel - 1]]; sel--; } }) }, "↑"),
+    h("button.small", { title: "Move down", "aria-label": "Move down", onclick: act(() => { if (sel < rows.length - 1) { [rows[sel + 1], rows[sel]] = [rows[sel], rows[sel + 1]]; sel++; } }) }, "↓"),
+    h("button.small", { title: "Outdent", "aria-label": "Outdent", onclick: act((r) => { r.level = Math.max(1, r.level - 1); }) }, "←"),
+    h("button.small", { title: "Indent", "aria-label": "Indent", onclick: act((r) => { r.level += 1; }) }, "→"),
     h("button.small", { title: "Delete", onclick: act(() => { rows.splice(sel, 1); sel = Math.min(sel, rows.length - 1); }) }, "Delete"));
   render();
   panel.open({ title: "Bookmarks", body: [tools, { el: list }, F.note("Select a row, then move, indent or delete it. → jumps to the page.")], buttons: [cancelBtn,
@@ -588,27 +604,27 @@ function mergePanel(ctx) {
   const items = []; // {doc_id, name} | {path, name, pages}
   const active = ctx.doc();
   if (active) items.push({ doc_id: active.id, name: active.name });
-  const list = h("div.list");
-  const render = () => list.replaceChildren(...(items.length ? items.map((it, i) => {
-    const pages = it.path ? h("input", { type: "text", placeholder: "all pages", value: it.pages || "", title: "Pages to include, e.g. 1-3, 7" }) : null;
-    pages?.addEventListener("input", () => { it.pages = pages.value; });
-    return h("div.li", h("span.t", { title: it.path || "Open document" }, (it.doc_id ? "▣ " : "") + it.name), pages,
-      h("button.small", { disabled: i === 0, onclick: () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; render(); } }, "↑"),
-      h("button.small", { disabled: i === items.length - 1, onclick: () => { [items[i + 1], items[i]] = [items[i], items[i + 1]]; render(); } }, "↓"),
-      h("button.small", { onclick: () => { items.splice(i, 1); render(); } }, "×"));
-  }) : [h("div.empty", "Add files or open documents.")]));
-  const openSel = h("select");
+  const list = orderList(items, {
+    name: (it) => it.name + (it.doc_id ? " (open)" : ""), title: (it) => it.path || "Open document", none: "Add files or open documents.",
+    extra: (it) => {
+      if (!it.path) return null;
+      const pages = h("input", { type: "text", placeholder: "all pages", value: it.pages || "", title: "Pages to include, e.g. 1-3, 7", "aria-label": `Pages of ${it.name}` });
+      pages.addEventListener("input", () => { it.pages = pages.value; });
+      return pages;
+    },
+  });
+  const openSel = h("select", { "aria-label": "Add open document" });
   const refreshOpen = () => openSel.replaceChildren(h("option", { value: "" }, "Add open document…"), ...ctx.docs().map((d) => h("option", { value: d.id }, d.name)));
   openSel.addEventListener("change", () => {
     const d = ctx.docs().find((x) => x.id === openSel.value);
-    if (d) { items.push({ doc_id: d.id, name: d.name }); render(); }
+    if (d) { items.push({ doc_id: d.id, name: d.name }); list.render(); }
     openSel.value = "";
   });
-  refreshOpen(); render();
-  panel.open({ title: "Merge PDFs", body: [{ el: list }, h("div.row", h("button", { onclick: async () => {
+  refreshOpen();
+  panel.open({ title: "Merge PDFs", body: [list, h("div.row", h("button", { onclick: async () => {
     for (const p of await ctx.pickOpen({ types: ["pdf"], multiple: true, title: "Add PDFs to merge" })) items.push({ path: p, name: basename(p), pages: "" });
-    render();
-  } }, "Add Files…"), openSel), F.note("▣ = open document (its current, unsaved state is used). Pages: blank = all.")], buttons: [cancelBtn,
+    list.render();
+  } }, "Add Files…"), openSel), F.note("Open documents are merged as they are now, with unsaved changes.")], buttons: [cancelBtn,
     { label: "Merge", primary: true, onclick: apply(ctx, async () => {
       if (items.length < 2) throw new Error("Add at least two documents");
       const body = items.map((it) => it.doc_id ? { doc_id: it.doc_id } : { path: it.path, ...(it.pages?.trim() ? { pages: parseRanges(it.pages, 1e6) } : {}) });
@@ -617,8 +633,16 @@ function mergePanel(ctx) {
     }) }] });
 }
 
-/** Menu definitions: [label, toolName, {needsDoc=true, check(ctx), shortcut, arg}] or "-" */
+/** Menu definitions: [label, toolName, {needsDoc=true, check(ctx), arg}] or "-".
+ *  cmd: a toolbar command instead of a tool; menu: opens that menu; kb: the shortcut shown. */
 export const MENUS = {
+  more: [      // what the toolbar has no room for
+    ["Save As…", "saveAs", { cmd: true, kb: "⇧⌘S" }], ["Print…", "print", { cmd: true, kb: "⌘P" }],
+    "-",
+    ["Undo", "undo", { cmd: true, kb: "⌘Z" }], ["Redo", "redo", { cmd: true, kb: "⇧⌘Z" }],
+    "-",
+    ["Pages", "pages", { menu: true }], ["Edit", "edit", { menu: true }], ["Protect", "protect", { menu: true }], ["Convert", "convert", { menu: true }],
+  ],
   pages: [
     ["Organize Pages", "organize", { check: (c) => c.organizing() }],
     "-",

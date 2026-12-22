@@ -1,66 +1,62 @@
 // AI Assistant: a collapsible sidebar on the right where you chat with the local model
 // (Ollama) about the PDF in the active tab. Chats are saved by the server (/api/chats).
-import { $, h, api, esc, basename } from "/static/js/util.js";
+import { $, h, api, esc, basename, keyLabel, say, setVars } from "/static/js/util.js";
 
-const LS = "pdfe.assistant";
+const LS = "pdfe.assistant", LEAST = 280, MOST = 720;
 const saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch { return {}; } })();
 const persist = () => { try { localStorage.setItem(LS, JSON.stringify({ open: A.open, width: A.width })); } catch {} };
+const narrow = matchMedia("(max-width: 46rem)");       // the sidebar covers the page (app.css)
 
 const A = {
-  host: null,                 // { activeTab(), openPaths(paths), onChatsChanged() }
-  open: !!saved.open,
-  width: Math.min(Math.max(saved.width || 360, 280), 720),
-  chat: null,                 // { id, title, messages: [{role, content, sources}] (null: not loaded), abort (while answering) }
+  host: null,                 // { activeTab(), openPaths(paths), onChatsChanged(), onOpen() }
+  open: !!saved.open && !narrow.matches,
+  width: Math.min(Math.max(saved.width || 360, LEAST), MOST),
+  chat: null,                 // { id, title, messages: [{role, content, sources}] (null: not loaded), abort (while answering), error }
   chatFor: new Map(),         // doc id -> its chat ("" = no PDF)
   shownFor: undefined,        // doc id the sidebar is showing (null = no PDF)
   status: null,
+  lost: false,                // the last status request failed
   poll: null,
   started: false,
 };
 
 export function initAssistant(host) {
   A.host = host;
-  const side = $("assistant");
-  side.style.width = A.width + "px";
-  side.innerHTML = `
-    <div class="as-resize" title="Drag to resize"></div>
-    <div class="as-head">
-      <span class="as-title">AI Assistant</span>
-      <span class="as-model" id="asModel"></span>
-      <span class="spacer"></span>
-      <button class="ghost small" id="asNew" title="New chat">New chat</button>
-      <button class="ghost" id="asCollapse" title="Hide (⌘J)">»</button>
-    </div>
-    <div class="as-about" id="asAbout"></div>
-    <div class="as-banner" id="asBanner" hidden></div>
-    <div class="as-log" id="asLog"></div>
-    <form class="as-input" id="asForm">
-      <textarea id="asText" rows="1" placeholder="Ask about this PDF…"></textarea>
-      <button type="submit" class="primary" id="asSend">Send</button>
-    </form>`;
-  $("asCollapse").onclick = () => toggleAssistant(false);
-  $("asNew").onclick = () => newChat();
+  const side = $("assistant"), grip = h("div.as-resize", { role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "Sidebar width", "aria-valuemin": LEAST, "aria-valuemax": MOST, title: "Drag, or use the left and right arrow keys" });
+  const ta = h("textarea#asText", { rows: "1" });
+  side.replaceChildren(grip,
+    h("div.side-head", h("h2", "AI Assistant"), h("button.quiet.small", { onclick: newChat }, "New chat"),
+      h("button.quiet", { title: keyLabel("Close (⌘J)"), "aria-label": "Close the AI Assistant", onclick: () => toggleAssistant(false) }, "×")),
+    h("div#asAbout.cut"), h("div#asBanner", { hidden: true, role: "status" }), h("div#asLog", { tabindex: "0", role: "region", "aria-label": "Conversation" }),
+    h("p#asError", { role: "alert", hidden: true }),
+    h("form#asForm", ta, h("button#asSend", { type: "submit" }, "Send")));
   $("asForm").onsubmit = (e) => { e.preventDefault(); A.chat?.abort ? stop() : send(); };
-  const ta = $("asText");
   ta.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-  ta.addEventListener("input", () => autosize(ta));
-  wireResize(side.querySelector(".as-resize"), side);
+  ta.addEventListener("input", () => { autosize(ta); renderInput(); });
+  narrow.addEventListener("change", render);
+  wireResize(grip, side);
   render();
 }
 
 export const assistantOpen = () => A.open;
+export const assistantCovers = () => A.open && narrow.matches;
 
 export function toggleAssistant(on = !A.open) {
+  const held = $("assistant").contains(document.activeElement);
   A.open = on;
   persist();
   render();
   if (on) {
+    A.host.onOpen?.();
     startModel();
     docChanged();
     setTimeout(() => $("asText").focus(), 0);
-  } else stopPolling();
+  } else {
+    stopPolling();
+    if (held) $("assistantBtn").focus();
+  }
 }
 
 /** The active tab changed (or a document was replaced): show that PDF's chat. */
@@ -105,45 +101,44 @@ async function startModel() {
 function stopPolling() { clearTimeout(A.poll); A.poll = null; }
 async function refreshStatus() {
   stopPolling();
-  try { A.status = await api("/api/assistant/status"); } catch { A.status = null; }
+  try { A.status = await api("/api/assistant/status"); A.lost = false; } catch { A.status = null; A.lost = true; }
   renderStatus();
-  const ready = A.status?.chat_ready;
-  if (A.open && !ready) A.poll = setTimeout(refreshStatus, 1500);
+  if (A.open && !A.status?.chat_ready) A.poll = setTimeout(refreshStatus, 1500);
 }
+const act = (text, path, cls = "link") => h("button", { type: "button", class: cls, onclick: async () => { try { await api(path, {}); } catch {} refreshStatus(); } }, text);
+
+/** What the assistant needs before it can answer: [text, ...controls], or null when it is ready. */
+function needs(s) {
+  if (!s) return [A.lost ? "PDF Editor isn't answering. Trying again…" : "Checking the local model…"];
+  if (s.chat_ready) return null;
+  const retry = (cls) => act("Retry", "/api/assistant/start", cls);
+  const download = h("a", { href: s.download_url || "https://ollama.com/download", target: "_blank", rel: "noopener" }, "Download Ollama yourself");
+  const bar = (done, total) => h("progress", { max: "100", value: total ? Math.round((100 * done) / total) : 0, "aria-label": "Download progress" });
+  const percent = (done, total) => (total ? ` ${Math.round((100 * done) / total)}%` : "");
+  if (s.pull) return [`Downloading the AI model ${s.pull.model} (first use only)…${percent(s.pull.completed, s.pull.total)}`, bar(s.pull.completed, s.pull.total)];
+  if (s.pull_error) return [s.pull_error, retry("primary")];
+  const i = s.install;
+  if (i?.state === "downloading") return [`Downloading Ollama (one time)…${percent(i.done, i.total)}`, bar(i.done, i.total)];
+  if (i?.state === "verifying") return ["Checking the Ollama download…"];
+  if (i?.state === "installing") return ["Installing Ollama…"];
+  if (!s.installed && !s.running) {
+    const why = "The assistant needs Ollama, a free app that runs the AI on this computer.";
+    if (!s.can_install) return [why, download, retry()];
+    return [i?.state === "error" ? `Ollama wasn't installed: ${i.error}` : why, act("Install Ollama", "/api/assistant/install-ollama", "primary"),
+      h("details", h("summary", "More"), h("div.row", download, retry()))];
+  }
+  if (s.state === "error" || s.state === "missing") return [`Ollama isn't running${s.error ? `: ${s.error}` : "."}`, retry("primary")];
+  if (s.state === "starting" || s.state === "checking") return ["Starting Ollama…"];
+  return [`Getting the model ${s.chat_model || ""} ready…`, retry()];
+}
+let shown = null;
 function renderStatus() {
-  const s = A.status, b = $("asBanner"), m = $("asModel");
-  m.textContent = s?.chat_model || "";
-  m.className = "as-model" + (s?.chat_ready ? " ok" : "");
-  let html = "";
-  if (!s) html = "Checking the local model…";
-  else if (s.chat_ready) html = "";
-  else if (s.pull) {
-    const pct = s.pull.total ? Math.round((100 * s.pull.completed) / s.pull.total) : 0;
-    html = `Downloading ${esc(s.pull.model)} (first use only)… ${pct}%<div class="as-bar"><i style="width:${pct}%"></i></div>`;
-  } else if (s.pull_error) html = `${esc(s.pull_error)} <a data-retry>Retry</a>`;
-  else if (["downloading", "verifying", "installing"].includes(s.install?.state)) {
-    const i = s.install, pct = i.total ? Math.round((100 * i.done) / i.total) : 0;
-    html = i.state === "verifying" ? "Checking Ollama's download…" : i.state === "installing" ? "Installing Ollama…" :
-      `Downloading Ollama (one time)… ${pct}%<div class="as-bar"><i style="width:${pct}%"></i></div>`;
-  } else if (!s.installed && !s.running && s.can_install) {
-    html = `The assistant runs on Ollama (free), which isn't installed. <a data-install>Install Ollama</a> · <a data-dl>Download it yourself</a> · <a data-retry>Retry</a>` +
-      (s.install?.state === "error" ? `<div>${esc(s.install.error)}</div>` : "");
-  } else if (s.state === "missing" || (!s.installed && !s.running)) {
-    html = `The assistant runs on Ollama, which isn't installed. <a data-dl>Download Ollama</a> · <a data-retry>Retry</a>`;
-  } else if (s.state === "error") html = `${esc(s.error || "Ollama didn't start.")} <a data-retry>Retry</a>`;
-  else if (s.state === "starting" || s.state === "checking") html = "Starting Ollama…";
-  else html = `Getting the model ready… <a data-retry>Retry</a>`;
-  b.hidden = !html;
-  if (b.dataset.html === html) return;   // unchanged: keep the links (a redraw can eat a click)
-  b.dataset.html = html;
-  b.innerHTML = html;
-  b.querySelector("[data-retry]")?.addEventListener("click", async () => { try { await api("/api/assistant/start", {}); } catch {} refreshStatus(); });
-  b.querySelector("[data-install]")?.addEventListener("click", async () => {
-    try { await api("/api/assistant/install-ollama", {}); } catch {} refreshStatus();
-  });
-  b.querySelector("[data-dl]")?.addEventListener("click", () => {
-    window.open(s.download_url || "https://ollama.com/download", "_blank");   // Workbench opens it in the browser
-  });
+  const list = needs(A.status), now = JSON.stringify(list?.map((x) => x.outerHTML || x));
+  if (now === shown) return;                    // unchanged: keep focus and what is unfolded
+  shown = now;
+  $("asBanner").hidden = !list;
+  $("asBanner").replaceChildren(...(list || []).map((x) => (typeof x === "string" ? h("p", x) : x)));
+  renderInput();
 }
 
 // ---- chats ----------------------------------------------------------------------------------
@@ -161,11 +156,11 @@ async function loadChat(chat, key) {
     const c = await api(`/api/chats/${chat.id}`);
     chat.title = c.title;
     chat.messages ||= c.messages || [];
-  } catch {
+  } catch (e) {
     if (A.chatFor.get(key) === chat) A.chatFor.delete(key);
-    if (A.chat === chat) A.chat = null;
+    if (A.chat === chat) { A.chat = null; renderLog(); showError(`Couldn't open this chat: ${e.message}`); return; }
   }
-  if (A.chat === chat || !A.chat) renderLog();
+  if (A.chat === chat) renderLog();
 }
 
 async function send() {
@@ -175,16 +170,19 @@ async function send() {
   const key = t ? t.doc.id : "";
   if (!A.chat) A.chatFor.set(key, A.chat = { id: null, title: q, messages: [] });
   const chat = A.chat;
+  chat.error = null;
   chat.messages.push({ role: "user", content: q });
   const reply = { role: "assistant", content: "", sources: [], pending: true };
   chat.messages.push(reply);
   ta.value = ""; autosize(ta);
   renderLog();
   chat.abort = new AbortController();
+  const { signal } = chat.abort;
   renderInput();
+  say("Thinking…");
   try {
     const r = await fetch("/api/assistant/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: chat.abort.signal,
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
       body: JSON.stringify({ question: q, chat_id: chat.id, doc_id: t ? t.doc.id : null }),
     });
     if (!r.ok) {
@@ -210,17 +208,17 @@ async function send() {
       }
     }
   } catch (e) {
-    if (e.name !== "AbortError") reply.error = e.message || String(e);
+    if (e.name !== "AbortError") reply.error = e instanceof TypeError ? "PDF Editor isn't answering. Is it still running?" : e.message || String(e);
   } finally {
     reply.pending = false;
     chat.abort = null;
-    if (!reply.content && reply.error && !chat.id && A.chat === chat) {
+    if (!reply.content && reply.error && !chat.id) {
       // Nothing was saved: keep the question in the box to try again.
       chat.messages.splice(-2, 2);
-      ta.value = q; autosize(ta);
-      reply.error && flash(reply.error);
+      chat.error = reply.error;
+      if (A.chat === chat && !ta.value.trim()) { ta.value = q; autosize(ta); }
     }
-    if (A.chat === chat) renderLog();
+    if (A.chat === chat) { renderLog(); if (!reply.error) say(signal.aborted ? "Stopped" : "Answer ready"); }
     renderInput();
     A.host.onChatsChanged?.();
   }
@@ -230,30 +228,34 @@ function stop() { A.chat?.abort?.abort(); }
 // ---- rendering ------------------------------------------------------------------------------
 function render() {
   $("assistant").hidden = !A.open;
-  document.querySelector('[data-cmd="assistant"]')?.classList.toggle("on", A.open);
+  $("assistantBtn").setAttribute("aria-expanded", A.open);
+  $("main").inert = A.open && narrow.matches;      // covered: keep the keyboard out of it
   renderAbout();
   renderInput();
 }
 function renderAbout() {
   const t = A.host?.activeTab();
-  $("asAbout").innerHTML = t ? `About <b title="${esc(t.doc.path || t.doc.name)}">${esc(t.doc.name)}</b>`
-    : "No PDF open: general questions. Open a PDF to ask about it.";
-  $("asText").placeholder = t ? `Ask about ${t.doc.name}…` : "Ask anything…";
+  $("asAbout").textContent = t ? `About ${t.doc.name}` : "No PDF open: general questions";
+  $("asAbout").title = t ? t.doc.path || t.doc.name : "Open a PDF to ask about it";
+  const what = t ? "Ask about this PDF" : "Ask anything";
+  $("asText").placeholder = what;
+  $("asText").setAttribute("aria-label", what);
 }
 function renderInput() {
-  const b = $("asSend");
-  b.textContent = A.chat?.abort ? "Stop" : "Send";
-  b.classList.toggle("primary", !A.chat?.abort);
+  const b = $("asSend"), busy = !!A.chat?.abort, text = !!$("asText").value.trim();
+  b.textContent = busy ? "Stop" : "Send";
+  b.setAttribute("aria-disabled", !busy && !text);      // not `disabled`: that drops the keyboard focus
+  b.className = !busy && text && A.status?.chat_ready ? "primary" : "";
 }
+function showError(text) { $("asError").hidden = !text; $("asError").textContent = text || ""; }
 function renderLog() {
-  const log = $("asLog");
-  const msgs = A.chat?.messages || [];
-  if (!msgs.length) {
-    const t = A.host?.activeTab();
-    log.innerHTML = `<div class="as-empty">${t
-      ? `Ask a question about <b>${esc(t.doc.name)}</b>: summarize it, find a clause, explain a table…<br><span>Answers cite pages like [1]; click one to jump there.</span>`
-      : "Ask the local model anything. Nothing leaves this computer."}</div>`;
-    return;
+  const log = $("asLog"), msgs = A.chat?.messages;
+  showError(A.chat?.error);
+  if (A.chat && !msgs) return log.replaceChildren(h("div.as-wait", h("span.spin"), "Loading the chat…"));
+  if (!msgs?.length) {
+    return log.replaceChildren(h("div.as-empty", A.host?.activeTab()
+      ? [h("p", "Summarize it, find a clause, explain a table."), h("p.note", "Answers cite pages. Click one to go there.")]
+      : h("p", "Questions go to the AI model on this computer. Nothing is uploaded.")));
   }
   log.replaceChildren(...msgs.map(msgEl));
   log.scrollTop = log.scrollHeight;
@@ -266,21 +268,22 @@ function renderLast() {
   if (near) log.scrollTop = log.scrollHeight;
 }
 function msgEl(m) {
-  if (m.role === "user") return h("div.as-msg.user", m.content);
-  const el = h("div.as-msg.bot");
-  el.innerHTML = md(m.content || "") + (m.pending && !m.content ? `<span class="as-dots"><i></i><i></i><i></i></span>` : "");
+  if (m.role === "user") return h("h3.as-q", { dir: "auto" }, m.content);
+  const el = h("div.as-a");
+  el.innerHTML = md(m.content || "");
+  if (m.pending && !m.content) el.append(h("div.as-wait", h("span.spin"), "Thinking…"));
   const pages = new Map((m.sources || []).map((s) => [String(s.n), s]));
-  for (const a of el.querySelectorAll("a.cite")) {
-    const s = pages.get(a.dataset.n);
-    if (!s) { a.replaceWith(document.createTextNode(`[${a.dataset.n}]`)); continue; }
-    a.title = `Page ${s.page}: ${s.snippet}`;
-    a.textContent = `p.${s.page}`;
-    a.onclick = () => A.host.activeTab()?.viewer.goToPage(s.page);
+  for (const b of el.querySelectorAll(".cite")) {
+    const s = pages.get(b.dataset.n);
+    if (!s) { b.replaceWith(document.createTextNode(`[${b.dataset.n}]`)); continue; }
+    b.title = `Page ${s.page}: ${s.snippet}`;
+    b.setAttribute("aria-label", `Go to page ${s.page}`);
+    b.textContent = `p.${s.page}`;
+    b.onclick = () => { A.host.activeTab()?.viewer.goToPage(s.page); if (narrow.matches) toggleAssistant(false); };
   }
-  if (m.error) el.append(h("div.as-err", m.error));
+  if (m.error) el.append(h("p.err", m.error));
   return el;
 }
-function flash(text) { const b = $("asBanner"); b.hidden = false; b.textContent = text; setTimeout(renderStatus, 6000); }
 
 /** Small, safe Markdown: escape first, then bold/italic/code/lists/paragraphs and [n] citations. */
 function md(src) {
@@ -288,32 +291,45 @@ function md(src) {
   s = s.replace(/```([\s\S]*?)```/g, (_, c) => `<pre>${c.replace(/^\n/, "")}</pre>`);
   s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
-  s = s.replace(/\[(\d{1,2})\]/g, '<a class="cite" data-n="$1">[$1]</a>');
+  s = s.replace(/\[(\d{1,2})\]/g, '<button type="button" class="cite" data-n="$1">[$1]</button>');
   const out = [];
   let list = null;
   for (const line of s.split("\n")) {
     const li = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)/);
     if (li) { if (!list) { list = []; } list.push(`<li>${li[1]}</li>`); continue; }
-    if (list) { out.push(`<ul>${list.join("")}</ul>`); list = null; }
+    if (list) { out.push(`<ul dir="auto">${list.join("")}</ul>`); list = null; }
     const hd = line.match(/^#{1,4}\s+(.*)/);
-    if (hd) out.push(`<p><b>${hd[1]}</b></p>`);
-    else if (line.trim()) out.push(`<p>${line}</p>`);
+    if (hd) out.push(`<p dir="auto"><b>${hd[1]}</b></p>`);
+    else if (line.trim()) out.push(`<p dir="auto">${line}</p>`);
   }
-  if (list) out.push(`<ul>${list.join("")}</ul>`);
+  if (list) out.push(`<ul dir="auto">${list.join("")}</ul>`);
   return out.join("");
 }
 
-function autosize(ta) { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 160) + "px"; }
+function autosize(ta) { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; }
 
 function wireResize(grip, side) {
-  grip.addEventListener("mousedown", (e) => {
+  const set = (w) => {
+    A.width = Math.round(Math.min(Math.max(w, LEAST), MOST));
+    setVars(side, { "--js-width": A.width + "px" });
+    grip.setAttribute("aria-valuenow", A.width);
+  };
+  set(A.width);
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
     const x0 = e.clientX, w0 = side.offsetWidth;
     document.body.classList.add("resizing");
-    const move = (ev) => { A.width = Math.min(Math.max(w0 + (x0 - ev.clientX), 280), 720); side.style.width = A.width + "px"; };
-    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); document.body.classList.remove("resizing"); persist(); };
-    document.addEventListener("mousemove", move);
-    document.addEventListener("mouseup", up);
+    const move = (ev) => set(w0 + (x0 - ev.clientX));
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("lostpointercapture", () => { grip.removeEventListener("pointermove", move); document.body.classList.remove("resizing"); persist(); }, { once: true });
+  });
+  grip.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: 20, ArrowRight: -20 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    set(A.width + step); persist();
   });
 }
 
