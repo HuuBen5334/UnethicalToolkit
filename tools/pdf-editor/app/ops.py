@@ -475,11 +475,20 @@ def op_watermark(doc, a, ctx):
 
 # ---- redaction ---------------------------------------------------------------------------
 
+def _delete_annot(page, xref: int) -> None:
+    """Delete an annotation and its popup, which MuPDF finds only through /Popup."""
+    doc = page.parent
+    for x, kind, _ in page.annot_xrefs():
+        if kind == pymupdf.PDF_ANNOT_POPUP and doc.xref_get_key(x, "Parent") == ("xref", f"{xref} 0 R"):
+            doc.xref_set_key(xref, "Popup", f"{x} 0 R")
+    page.delete_annot(page.load_annot(xref))
+
+
 def _scrub_annots(page, rects) -> None:
     """Annotations, links and form fields under redaction areas go too."""
     for xref in [an.xref for an in page.annots() if any(an.rect.intersects(r) for r in rects)
                  and an.type[0] != pymupdf.PDF_ANNOT_REDACT]:
-        page.delete_annot(page.load_annot(xref))
+        _delete_annot(page, xref)
     for lnk in page.get_links():
         if any(pymupdf.Rect(lnk["from"]).intersects(r) for r in rects):
             page.delete_link(lnk)
@@ -568,7 +577,7 @@ def op_remove_annotations(doc, a, ctx):
     removed = 0
     for page in doc:
         for xref in [an.xref for an in page.annots() if want is None or an.type[1].lower() in want]:
-            page.delete_annot(page.load_annot(xref))
+            _delete_annot(page, xref)
             removed += 1
         if want and "link" in want:
             for lnk in page.get_links():
@@ -748,6 +757,66 @@ def op_metadata(src, dst, a, ctx):
 
 
 BAD_ACTIONS = {"/JavaScript", "/Launch", "/ImportData", "/SubmitForm", "/Rendition"}
+FILE_KEYS = ("/F", "/UF", "/DOS", "/Mac", "/Unix")
+
+
+def _dicts(pdf):
+    """Every dictionary and stream in the file, nested ones included."""
+    import pikepdf
+
+    stack = [*pdf.objects, pdf.trailer]
+    while stack:
+        o = stack.pop()
+        if isinstance(o, (pikepdf.Dictionary, pikepdf.Stream)):
+            yield o
+            kids = [o[k] for k in o.keys()]
+        else:
+            kids = list(o) if isinstance(o, pikepdf.Array) else []
+        stack += [v for v in kids if isinstance(v, (pikepdf.Dictionary, pikepdf.Array)) and not v.is_indirect]
+
+
+def _payloads(o) -> list:
+    """The embedded-file streams that `o` is, or holds as a file specification."""
+    import pikepdf
+
+    if isinstance(o, pikepdf.Stream):
+        return [o] if o.get("/Type") == "/EmbeddedFile" else []
+    ef, rf = o.get("/EF"), o.get("/RF")
+    out = [ef.get(k) for k in FILE_KEYS] if isinstance(ef, pikepdf.Dictionary) else []
+    for k in FILE_KEYS if isinstance(rf, pikepdf.Dictionary) else ():
+        if isinstance(rf.get(k), pikepdf.Array):
+            out += list(rf[k])
+    return [s for s in out if isinstance(s, pikepdf.Stream)]
+
+
+def _strip_files(pdf) -> int:
+    """Empty every embedded file, however it is referenced. Returns how many there were."""
+    import pikepdf
+
+    specs, lists, held, loose = [], [], {}, {}
+    for o in _dicts(pdf):
+        found = _payloads(o)
+        if isinstance(o, pikepdf.Stream):
+            loose.update({s.objgen: s for s in found})
+        elif found:
+            specs.append(o)
+            held.update({s.objgen: s for s in found})
+        af = o.get("/AF")
+        files = af if isinstance(af, pikepdf.Array) else [af]
+        if any(isinstance(f, pikepdf.Dictionary) and _payloads(f) for f in files):
+            lists.append(o)
+    for o in lists:
+        del o["/AF"]
+    for o in specs:
+        for k in ("/EF", "/RF"):
+            if k in o:
+                del o[k]
+    for s in {**loose, **held}.values():
+        s.write(b"")
+        for k in list(s.keys()):
+            if k != "/Length":
+                del s[k]
+    return len(specs) + len(loose.keys() - held.keys())
 
 
 def op_sanitize(src, dst, a, ctx):
@@ -781,8 +850,20 @@ def op_sanitize(src, dst, a, ctx):
                     n += scrub(v)
         return n
 
+    def doomed(an) -> str | None:
+        """The option that removes this annotation, if any."""
+        sub = an.get("/Subtype") if isinstance(an, pikepdf.Dictionary) else None
+        if opt["attachments"] and sub == "/FileAttachment":
+            return "attachments"
+        if opt["links"] and sub == "/Link":
+            return "links"
+        if opt["annotations"] and sub not in (None, "/Link", "/Widget"):
+            return "annotations"
+        return None
+
     with pikepdf.open(src) as pdf:
         root = pdf.Root
+        gone = []
         names = root.get("/Names")
         if opt["javascript"]:
             if names is not None and "/JavaScript" in names:
@@ -812,17 +893,28 @@ def op_sanitize(src, dst, a, ctx):
                 continue
             keep = []
             for an in annots:
-                sub = an.get("/Subtype")
-                if opt["attachments"] and sub == "/FileAttachment":
-                    removed["attachments"] += 1
-                elif opt["links"] and sub == "/Link":
-                    removed["links"] += 1
-                elif opt["annotations"] and sub not in ("/Link", "/Widget"):
-                    removed["annotations"] += sub != "/Popup"
-                else:
-                    keep.append(an)
+                why, popup = doomed(an), an.get("/Subtype") == "/Popup"
+                owner = an.get("/Parent" if popup else "/IRT")
+                orphan = doomed(owner)
+                if orphan:
+                    gone.append(owner)
+                if why or (popup and orphan):
+                    gone.append(an)
+                    if not popup:
+                        removed[why] += 1
+                    continue
+                if orphan:                  # a reply stays, as a note of its own
+                    for k in ("/IRT", "/RT"):
+                        if k in an:
+                            del an[k]
+                keep.append(an)
             if len(keep) != len(annots):
                 page.obj.Annots = pdf.make_indirect(pikepdf.Array(keep)) if keep else pikepdf.Array()
+        if opt["attachments"]:
+            removed["attachments"] = max(removed["attachments"], _strip_files(pdf))
+        for an in gone:                     # whatever still points here (structure tree, …) finds nothing
+            for k in list(an.keys()):
+                del an[k]
         if opt["metadata"] and "/Info" in pdf.trailer:
             removed["metadata"] += len(pdf.trailer.Info.keys())
             del pdf.trailer["/Info"]
@@ -832,6 +924,11 @@ def op_sanitize(src, dst, a, ctx):
                     del root[k]
                     removed["xmp"] += 1
         pdf.save(dst)
+    if opt["attachments"]:
+        with pikepdf.open(dst) as pdf:
+            if any(_payloads(o) for o in _dicts(pdf)):
+                raise ApiError(500, "Some embedded files couldn't be removed, so nothing was changed.",
+                               "attachments_left")
     removed = {k: int(v) for k, v in removed.items()}
     return {"removed": removed}, f"Sanitized ({sum(removed.values())} items removed)"
 

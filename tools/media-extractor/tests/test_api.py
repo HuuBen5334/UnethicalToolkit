@@ -1,7 +1,9 @@
 import os
 import shutil
 import sys
+from pathlib import Path
 
+import pytest
 from conftest import _TMP, BASE_URL, HDR, PORT, hw_family, hw_prores, run, submit
 
 
@@ -277,6 +279,39 @@ def test_page(client):
         assert r.status_code == 200 and "<title>ME</title>" in r.text
     assert client.get("/logo.svg").text == "<svg/>"
     assert client.get("/api/nope").status_code == 404
+
+
+@pytest.mark.parametrize("path", [
+    r"\\host\share\x.js", "//host/share/x.js", r"\Windows\win.ini", "/etc/passwd",
+    "C:/Windows/win.ini", r"C:\Windows\win.ini", "C:win.ini", "../secret.txt", r"..\secret.txt", "a/../../secret.txt",
+])
+def test_page_never_looks_outside_dist(client, monkeypatch, path):
+    # On Windows, just looking at \\host\share connects to that host and signs in to it.
+    from server import main
+    dist = _TMP / "dist"
+    dist.mkdir(exist_ok=True)
+    (dist / "index.html").write_text("<!doctype html><title>ME</title>", encoding="utf-8")
+    (_TMP / "secret.txt").write_text("secret", encoding="utf-8")
+    looked = []
+
+    def spy(name):
+        real = getattr(Path, name)
+
+        def f(self, *a, **k):
+            p = os.path.normpath(self)
+            if p != str(dist) and not p.startswith(str(dist) + os.sep):
+                looked.append(p)
+                raise OSError("outside dist")
+            return real(self, *a, **k)
+        monkeypatch.setattr(Path, name, f)
+
+    for name in ("resolve", "stat", "is_file"):
+        spy(name)
+    try:
+        served = main.page(path).path
+    except OSError:
+        served = None
+    assert looked == [] and served == dist / "index.html"
 
 
 def test_ffmpeg_retry_when_ready(client):

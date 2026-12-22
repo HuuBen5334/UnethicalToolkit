@@ -78,6 +78,7 @@ class OpIn(BaseModel):
 
 class SaveIn(BaseModel):
     path: str | None = None
+    overwrite: bool = False
 
 
 class ExtractIn(BaseModel):
@@ -368,7 +369,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/docs/{doc_id}/save")
     def save(doc_id: str, body: SaveIn | None = None):
-        return ws.save(doc_id, body.path if body else None).to_json()
+        body = body or SaveIn()
+        return ws.save(doc_id, body.path, body.overwrite).to_json()
 
     @app.post("/api/docs/{doc_id}/close")
     def close(doc_id: str):

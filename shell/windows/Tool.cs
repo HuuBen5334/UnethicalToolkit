@@ -527,15 +527,23 @@ namespace Workbench
             {
                 case ToolState.Running when External:
                     // Not ours: if it has gone away, start our own.
-                    if (await Task.Run(() => Http(Health, "GET", 1000)) == 200) { Page.Load(Url); break; }
+                    if (await Task.Run(() => Http(Health, "GET", 1000)) == 200) { Reload(); break; }
                     if (State != ToolState.Running || !External) break;
                     External = false;
                     State = ToolState.Stopped;
                     Start();
                     break;
-                case ToolState.Running: Page.Load(Url); break;
+                case ToolState.Running: Reload(); break;
                 case ToolState.Stopped: case ToolState.Failed: Start(); break;
             }
+        }
+
+        private void Reload()
+        {
+            if (!Dialogs.ConfirmDiscard(Page.FindForm(), new[] { this }, "Reload")) return;
+            if (State != ToolState.Running) return;  // it stopped while the question was up
+            Dirty = false;
+            Page.Load(Url);
         }
 
         /// Files for this tool (dropped on it, or opened with Workbench): start it if

@@ -15,8 +15,8 @@ import pymupdf
 from . import textlayer
 from .coords import as_list, rect_to_pdf
 from .errors import ApiError
-from .pdfutil import (check_dir, check_file, check_out_path, compact_ranges, doc_info, fast_copy, load_image,
-                      normalize_toc, num, open_pdf, parse_pages, parse_ranges, plural, replace_into, runs,
+from .pdfutil import (check_dir, check_file, check_out_path, compact_ranges, disk_id, doc_info, fast_copy,
+                      load_image, normalize_toc, num, open_pdf, parse_pages, parse_ranges, plural, replace_into, runs,
                       safe_name, save_version, unique_path)
 
 PERM_BITS = {
@@ -47,10 +47,15 @@ def allow_to_perms(allow: dict) -> int:
 def prepare_open(src: str, ddir: str, password: str | None, name: str) -> dict:
     """Validate `src` and make the first working version (v0001.pdf) in ddir.
     Encrypted files are decrypted into the working copy; their original bytes are
-    kept as orig.pdf and their protection is carried over to Save."""
-    doc, auth = open_pdf(src, password, name)
+    kept as orig.pdf and their protection is carried over to Save.
+    `disk` identifies the bytes copied, so a later change to `src` always shows."""
+    open_pdf(src, password, name)[0].close()
     ddir_p = Path(ddir)
-    v1 = ddir_p / "v0001.pdf"
+    v1, orig = ddir_p / "v0001.pdf", ddir_p / "orig.pdf"
+    mtime = os.stat(src).st_mtime_ns
+    fast_copy(src, orig)
+    disk = {**disk_id(orig), "mtime_ns": mtime}
+    doc, auth = open_pdf(orig, password, name)
     encrypted = bool(doc.is_encrypted or doc.needs_pass or (doc.metadata or {}).get("encryption"))
     inherited = None
     if encrypted:
@@ -63,14 +68,13 @@ def prepare_open(src: str, ddir: str, password: str | None, name: str) -> dict:
         inherited = {"user_password": user_pw, "owner_password": owner_pw,
                      "allow": perms_to_allow(perms), "inherited": True}
         save_version(doc, v1)
-        fast_copy(src, ddir_p / "orig.pdf")
         doc.close()
         doc = pymupdf.open(v1)
-    else:
-        fast_copy(src, v1)
     info = doc_info(doc)
     doc.close()
-    return {"encrypted": encrypted, "security": inherited, "info": info}
+    if not encrypted:
+        os.replace(orig, v1)
+    return {"encrypted": encrypted, "security": inherited, "info": info, "disk": disk}
 
 
 def info_of(path: str) -> dict:

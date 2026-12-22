@@ -432,7 +432,10 @@ final class Tool: NSObject {
 
     func reloadOrStart() {
         switch state {
-        case .running: page.load(url)
+        case .running:
+            guard confirmDiscard([self], verb: "Reload"), state == .running else { return }
+            dirty = false
+            page.load(url)
         case .stopped, .failed: start()
         default: break
         }
@@ -614,6 +617,11 @@ final class ToolPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDe
             }
             return decisionHandler(.cancel)
         }
+        // The page's own Reload and Back (its right-click menu) ask first, like ⌘R.
+        if tool.dirty, [.reload, .backForward].contains(action.navigationType) {
+            DispatchQueue.main.async { self.tool.reloadOrStart() }
+            return decisionHandler(.cancel)
+        }
         if url.scheme == "about" || tool.sameOrigin(url) {
             return decisionHandler(action.shouldPerformDownload ? .download : .allow)
         }
@@ -669,6 +677,7 @@ final class ToolPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDe
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         listensOpenFiles = false
         listensClose = false
+        tool.dirty = false  // gone with the page
         if tool.state == .running { load(tool.url) }
     }
 

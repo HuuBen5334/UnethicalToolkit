@@ -25,7 +25,7 @@ from .config import MAX_RECENT, MAX_VERSIONS, Settings
 from .coords import as_list, rect_to_pdf
 from .errors import ApiError
 from .jobs import Jobs
-from .pdfutil import doc_info, fast_copy, plural, replace_into, temp_beside
+from .pdfutil import disk_id, doc_info, fast_copy, plural, replace_into, temp_beside
 from .textlayer import page_lines, span_json
 
 log = logging.getLogger("pdf-editor")
@@ -82,7 +82,7 @@ class Reader:
 
 class Doc:
     FIELDS = ("id", "name", "path", "versions", "cur", "next_n", "saved", "original", "encrypted",
-              "orig_file", "inherited", "opened_at")
+              "orig_file", "inherited", "opened_at", "disk")
 
     def __init__(self, ws: "Workspace", meta: dict):
         self.ws = ws
@@ -99,6 +99,11 @@ class Doc:
     @property
     def current_file(self) -> Path:
         return self.file(self.cur)
+
+    @property
+    def original_file(self) -> Path:
+        """The bytes that were opened."""
+        return self.dir / self.orig_file if self.orig_file else self.file(self.original)
 
     def _idx(self) -> int:
         return next(i for i, e in enumerate(self.versions) if e["n"] == self.cur)
@@ -262,11 +267,12 @@ class Workspace:
                 return did, ddir
 
     def _register(self, did: str, name: str, path: str | None, info: dict, op: str | None,
-                  encrypted: bool = False, security: dict | None = None, original: int | None = 1) -> Doc:
+                  encrypted: bool = False, security: dict | None = None, original: int | None = 1,
+                  disk: dict | None = None) -> Doc:
         meta = {"id": did, "name": name, "path": path, "versions": [{"n": 1, "op": op, "security": security}],
                 "cur": 1, "next_n": 2, "saved": 1 if path else None, "original": original,
                 "encrypted": encrypted, "orig_file": "orig.pdf" if encrypted else None,
-                "inherited": security, "opened_at": time.time()}
+                "inherited": security, "opened_at": time.time(), "disk": disk}
         doc = Doc(self, meta)
         doc.info_cache[1] = info
         doc.save_meta()
@@ -281,7 +287,8 @@ class Workspace:
         except BaseException:
             shutil.rmtree(ddir, ignore_errors=True)
             raise
-        return self._register(did, name, path, res["info"], None, res["encrypted"], res["security"])
+        return self._register(did, name, path, res["info"], None, res["encrypted"], res["security"],
+                              disk=res["disk"] if path else None)
 
     def open_path(self, path: str, password: str | None) -> Doc:
         if not isinstance(path, str) or not path:
@@ -379,7 +386,7 @@ class Workspace:
             doc.redo()
         return doc
 
-    def save(self, doc_id: str, path: str | None) -> Doc:
+    def save(self, doc_id: str, path: str | None, overwrite: bool = False) -> Doc:
         doc = self.get(doc_id)
         with doc.lock:
             if path is None:
@@ -401,7 +408,9 @@ class Workspace:
                 other = self._by_path(os.fspath(dest))
                 if other and other is not doc:
                     raise ApiError(409, f"“{dest.name}” is open in another tab.", "path_in_use")
-            self._write(doc, dest)
+            ours = doc.path and same_file_key(doc.path) == same_file_key(os.fspath(dest))
+            check = (lambda: self._check_disk(doc, dest)) if ours and not overwrite else None
+            doc.disk = self._write(doc, dest, check)
             doc.path = os.fspath(dest.resolve())
             doc.name = dest.name
             doc.saved = doc.cur
@@ -409,15 +418,30 @@ class Workspace:
         self.add_recent(doc.path)
         return doc
 
-    def _write(self, doc: Doc, dest: Path) -> None:
-        """Atomic: a temp file beside dest, then rename over it."""
+    def _check_disk(self, doc: Doc, dest: Path) -> None:
+        """Refuse to replace a file that isn't the one opened or last saved here."""
+        try:
+            now = disk_id(dest)
+        except FileNotFoundError:
+            return
+        was = doc.disk
+        if was is None and doc.saved == doc.original:      # metadata from before `disk`: never saved with changes
+            was = disk_id(doc.original_file)
+        if was is None:
+            raise ApiError(409, f"“{dest.name}” was last saved by an older version of PDF Editor, so it may have "
+                                "changed since.", "changed_on_disk")
+        if (now["size"], now["sha256"]) != (was["size"], was["sha256"]):
+            raise ApiError(409, f"Another app changed “{dest.name}” after it was opened or last saved here.",
+                           "changed_on_disk")
+
+    def _write(self, doc: Doc, dest: Path, check=None) -> dict:
+        """Atomic: a temp file beside dest, then rename over it. Returns the new file's disk_id."""
         sec = doc.security
         tmp = temp_beside(dest)
         try:
             unchanged = doc.original is not None and doc.cur == doc.original and sec == doc.inherited
             if unchanged:
-                src = doc.dir / doc.orig_file if doc.orig_file else doc.file(doc.original)
-                fast_copy(src, tmp)                       # exactly the bytes that were opened
+                fast_copy(doc.original_file, tmp)         # exactly the bytes that were opened
             elif sec:
                 self.jobs.run(convert.save_rewrite, os.fspath(doc.current_file), os.fspath(tmp), sec)
             elif doc.info()["has_signatures"]:
@@ -430,7 +454,9 @@ class Workspace:
                 except FileNotFoundError:
                     mode = 0o644
                 os.chmod(tmp, mode)
-            replace_into(tmp, dest)
+            disk = disk_id(tmp)
+            replace_into(tmp, dest, check)
+            return disk
         except BaseException:
             try:
                 tmp.unlink(missing_ok=True)
