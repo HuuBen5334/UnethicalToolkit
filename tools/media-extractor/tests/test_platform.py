@@ -298,7 +298,8 @@ def test_probe_while_ffmpeg_downloads(client, media, monkeypatch, fresh_state):
     ffbin._s.state, ffbin._s.progress = "downloading", 42.0
     r = client.post("/api/probe", json={"paths": [media["basic"]]})
     assert r.status_code == 200
-    assert "still downloading (42%)" in r.json()["files"][0]["error"]
+    f = r.json()["files"][0]
+    assert "still downloading (42%)" in f["error"] and f["error_code"] == "ffmpeg_not_ready"
     h = client.get("/api/health").json()
     assert h["ffmpeg_state"] == "downloading" and h["ffmpeg_progress"] == 42.0 and h["ffmpeg"] is None
 

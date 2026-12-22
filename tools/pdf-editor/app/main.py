@@ -324,16 +324,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     search_cache: OrderedDict = OrderedDict()
 
     @app.get("/api/docs/{doc_id}/search")
-    def search(doc_id: str, q: str = "", regex: str = "0", case: str = "0", whole: str = "0"):
+    def search(doc_id: str, q: str = "", regex: str = "0", case: str = "0", whole: str = "0", wrap: str = "0"):
         doc = ws.get(doc_id)
         if not q:
             return {"count": 0, "matches": []}
         src = os.fspath(doc.current_file)
-        key = (src, q, _flag(regex), _flag(case), _flag(whole))
+        key = (src, q, _flag(regex), _flag(case), _flag(whole), _flag(wrap))
         if key in search_cache:
             search_cache.move_to_end(key)
             return search_cache[key]
-        compile_query(*key[1:])                     # bad regex -> 400 before fanning out
+        compile_query(*key[1:5])                    # bad regex -> 400 before fanning out
         n = doc.info()["page_count"]
         step = max(25, -(-n // jobs.workers))
         parts = jobs.run_many(convert.search, [(*key, a, a + step) for a in range(0, n, step)])

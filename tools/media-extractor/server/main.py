@@ -12,6 +12,8 @@ from __future__ import annotations
 import atexit
 import logging
 import os
+import socket
+import sys
 from pathlib import Path
 
 import uvicorn
@@ -82,6 +84,12 @@ def page(path: str):
 def main() -> None:
     global _server
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Bound before startup(), which resets data that a copy already running still uses.
+    try:
+        sock = socket.create_server((config.HOST, config.PORT))
+    except OSError as e:
+        sys.exit(f"Can't listen on {config.HOST}:{config.PORT} (already running?): {e}")
+    logging.info("Media Extractor: http://%s:%s", config.HOST, config.PORT)
     ffbin.put_deno_on_path()
     downloads.startup()
     atexit.register(downloads.shutdown)
@@ -90,7 +98,7 @@ def main() -> None:
     cfg = uvicorn.Config(app, host=config.HOST, port=config.PORT, log_level="info",
                          access_log=False, timeout_graceful_shutdown=5)
     _server = uvicorn.Server(cfg)
-    _server.run()
+    _server.run(sockets=[sock])
     downloads.shutdown()
 
 

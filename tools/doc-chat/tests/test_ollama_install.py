@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import http.server
 import sys
 import threading
@@ -74,6 +75,16 @@ def test_downloads_checks_and_installs(tmp_path, release):
     assert list((tmp_path / "work").iterdir()) == []       # download and lock removed
 
 
+def test_done_only_after_cleanup_and_start(tmp_path, release):
+    base, _ = release
+    seen = []
+    inst = make(tmp_path, base, [])
+    inst.on_done = lambda: seen.append((inst.busy(), list((tmp_path / "work").iterdir())))
+    inst.start()
+    inst._thread.join(20)
+    assert seen == [(True, [])] and inst.status()["state"] == "done"
+
+
 def test_damaged_download_is_never_run(tmp_path, release):
     base, files = release
     files[NAME] = PAYLOAD[:-1] + b"X"
@@ -99,12 +110,34 @@ def test_one_install_at_a_time_across_tools(tmp_path, release):
     base, _ = release
     (tmp_path / "work").mkdir()
     (tmp_path / "work" / "installing.lock").touch()         # another tool is installing
+    (tmp_path / "work" / NAME).write_bytes(b"its download")
     calls = []
     inst = make(tmp_path, base, calls)
     inst.start()
     st = wait(inst)
     assert st["state"] == "error" and "already being installed" in st["error"] and calls == []
+    inst._thread.join(20)
     assert (tmp_path / "work" / "installing.lock").exists()  # not ours: left alone
+    assert (tmp_path / "work" / NAME).read_bytes() == b"its download"
+
+
+@pytest.mark.parametrize("cut", ("sha256sum.txt", NAME))
+def test_broken_connection_reports_and_unlocks(tmp_path, release, monkeypatch, cut):
+    """http.client's errors aren't OSErrors."""
+    base, _ = release
+    real = ollama_install.urllib.request.urlopen
+
+    def urlopen(url, **kw):
+        if url.endswith(cut):
+            raise http.client.IncompleteRead(b"")
+        return real(url, **kw)
+    monkeypatch.setattr(ollama_install.urllib.request, "urlopen", urlopen)
+    calls = []
+    inst = make(tmp_path, base, calls)
+    inst.start()
+    inst._thread.join(20)
+    assert inst.status()["state"] == "error" and inst.status()["error"] and calls == []
+    assert list((tmp_path / "work").iterdir()) == []
 
 
 def test_not_enough_disk_space(tmp_path, release, monkeypatch):

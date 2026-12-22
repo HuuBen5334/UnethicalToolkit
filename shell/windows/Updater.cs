@@ -235,7 +235,7 @@ namespace Workbench
                 return;
             }
             AppLog.Write($"Updating to {Show(rel.Version)}: quitting so the installer can run.");
-            form.Close();
+            form.QuitForUpdate();
         }
 
         /// Streams `url` to `path`, hashing it on the way; returns the SHA-256 (lowercase hex).
@@ -270,7 +270,8 @@ namespace Workbench
         /// (it keeps the install folder and shortcut choices of the first install), then reopens Workbench.
         private static bool StartHelper(string setup)
         {
-            string Q(string s) => "'" + s.Replace("'", "''") + "'";
+            // PowerShell also ends a '…' string at the curly quotes.
+            string Q(string s) => "'" + Regex.Replace(s, "['\u2018\u2019\u201A\u201B]", "$0$0") + "'";
             string exe = Application.ExecutablePath;
             string log = Path.Combine(Paths.Logs, "workbench.log");
             string script = string.Join("\n", new[]

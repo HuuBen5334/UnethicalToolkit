@@ -38,6 +38,8 @@ export interface FileInfo {
   video: { codec: string; width: number; height: number; fps: number; bitrate: number | null; hdr: boolean } | null;
   audio: { codec: string; channels: number; sample_rate: number; bitrate: number | null } | null;
   error: string | null;
+  /** "ffmpeg_not_ready": the file wasn't read yet; probe it again once ffmpeg is ready. */
+  error_code?: string | null;
   source?: "local" | "upload" | "import";
 }
 

@@ -123,34 +123,28 @@ export function Section({ title, children }: { title: string; children: ReactNod
 
 /**
  * Time field: accepts "1:23.5" or seconds; commits on blur or Enter.
- * Invalid text stays visible, marked invalid, until fixed.
+ * Invalid text is committed as `badText` and stays visible, marked invalid, until fixed.
  */
 export function TimeInput({
   value,
+  badText,
   onCommit,
   placeholder,
   ariaLabel,
 }: {
   value: number | null;
-  onCommit: (v: number | null) => void;
+  badText?: string;
+  onCommit: (v: number | null, badText?: string) => void;
   placeholder?: string;
   ariaLabel: string;
 }) {
-  const [text, setText] = useState(formatTime(value));
-  const [bad, setBad] = useState(false);
-  useEffect(() => {
-    setText(formatTime(value));
-    setBad(false);
-  }, [value]);
+  const [text, setText] = useState(badText ?? formatTime(value));
+  useEffect(() => setText(badText ?? formatTime(value)), [value, badText]);
 
   const commit = () => {
     const v = parseTime(text);
-    if (v !== null && Number.isNaN(v)) {
-      setBad(true);
-      return;
-    }
-    setBad(false);
-    if (v !== value) onCommit(v);
+    if (v !== null && Number.isNaN(v)) onCommit(value, text);
+    else if (v !== value || badText !== undefined) onCommit(v);
     else setText(formatTime(value));
   };
 
@@ -160,7 +154,7 @@ export function TimeInput({
       inputMode="decimal"
       value={text}
       aria-label={ariaLabel}
-      aria-invalid={bad}
+      aria-invalid={badText !== undefined}
       placeholder={placeholder}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}

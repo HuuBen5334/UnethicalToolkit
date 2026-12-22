@@ -1,8 +1,11 @@
 """Finding, starting, stopping Ollama and pulling models, against a fake Ollama server."""
 import os
 import socket
+import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
@@ -174,3 +177,50 @@ def test_live_ollama_if_running(monkeypatch):
         pytest.skip("Ollama isn't running on this machine")
     st = ollama.Manager().status()
     assert st["running"] and st["installed"]
+
+
+@pytest.fixture
+def version_server():
+    """Answers /api/version; as a proxy too, where the path is the whole URL."""
+    asked = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+    s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s.server_port, asked
+    s.shutdown()
+    s.server_close()
+
+
+def _api_up_with_proxy(url: str, proxy: str) -> bool:
+    env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+    env |= {"OLLAMA_URL": url, "HTTP_PROXY": proxy, "ALL_PROXY": proxy}
+    r = subprocess.run([sys.executable, "-c", "from app import ollama; print(ollama.api_up(5))"],
+                       env=env, cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=60)
+    return r.stdout.strip() == "True"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+def test_local_ollama_never_goes_through_a_proxy(version_server, host):
+    port, asked = version_server
+    assert _api_up_with_proxy(f"http://{host}:{port}", f"http://127.0.0.1:{_free_port()}")
+    assert asked == ["/api/version"]
+
+
+def test_remote_ollama_still_uses_the_proxy(version_server):
+    port, asked = version_server
+    assert _api_up_with_proxy("http://ollama.example:11434", f"http://127.0.0.1:{port}")
+    assert asked == ["http://ollama.example:11434/api/version"]
+
+
+@pytest.mark.parametrize("url, local", [
+    ("http://127.0.0.1:11434", True), ("http://127.0.0.2:1", True), ("http://[::1]:11434", True),
+    ("http://LOCALHOST:11434", True), ("http://192.168.1.5:11434", False), ("http://127.example.com", False)])
+def test_is_loopback(url, local):
+    assert ollama.is_loopback(url) is local

@@ -109,6 +109,34 @@ def test_strip_animated(folder, src, out):
         assert im.n_frames == 3 and im.info["duration"] == 120 and im.info.get("loop") == 0
 
 
+@pytest.mark.parametrize("src", ("jpg", "tiff"))
+@pytest.mark.parametrize("out", ("jpg", "png", "webp", "tiff"))
+def test_kept_metadata_is_complete(folder, src, out):
+    exif = Image.Exif()
+    exif[0x010F] = EXIF
+    exif.get_ifd(0x8769)[0x9003] = "2026:01:02 03:04:05"            # DateTimeOriginal
+    exif.get_ifd(0x8825).update({1: "N", 2: (51.0, 30.0, 1.5), 29: GPS})
+    path = folder / f"in.{src}"
+    photo((60, 40)).save(path, exif=exif.tobytes())
+    r = imaging.process(path, Options.from_dict({"format": out, "strip_metadata": False, "suffix": "-out",
+                                                 "resize": "percent", "percent": 50}))
+    with Image.open(r.path) as im:
+        im.load()
+        got = im.getexif()
+        assert im.size == (r.width, r.height)
+        assert out == "tiff" or not {0x0100, 0x0111, 0x0117} & set(got)      # the source's pixel layout
+        assert got[0x010F] == EXIF and got.get_ifd(0x8769)[0x9003] == "2026:01:02 03:04:05"
+        assert got.get_ifd(0x8825)[2] == (51.0, 30.0, 1.5) and got.get_ifd(0x8825)[29] == GPS
+
+
+def test_plain_tiff_stays_compressed(folder):
+    path = folder / "in.png"
+    photo((60, 40)).save(path)
+    r = imaging.process(path, Options.from_dict({"format": "tiff", "strip_metadata": False}))
+    with Image.open(r.path) as im:
+        assert im.info["compression"] == "tiff_lzw"
+
+
 def no_links(*_a, **_k):
     raise OSError(errno.ENOTSUP, "no hard links here")
 

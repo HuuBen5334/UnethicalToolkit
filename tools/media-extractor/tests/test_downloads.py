@@ -1,12 +1,17 @@
 """Download tab API with yt-dlp mocked out (no network)."""
 import os
+import sqlite3
+import subprocess
+import sys
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import pytest
 from yt_dlp.utils import DownloadError
 
+from conftest import ROOT, _free_port
 from server import downloads, ffbin, ytmedia
 
 INFO = {
@@ -167,6 +172,82 @@ def test_download_waits_for_ffmpeg(client, fake_ydl, monkeypatch):
     r = client.post("/api/downloads", json={"urls": ["https://example.com/x"], "mode": "audio"})
     j = wait_download(client, r.json()["downloads"][0]["id"])
     assert j["status"] == "error" and "Couldn't download ffmpeg" in j["error"]
+
+
+def add_row(did, status, created_at):
+    downloads._exec("insert into downloads (id, url, mode, status, created_at) values (?, 'https://example.com/x', 'audio', ?, ?)",
+                    (did, status, created_at))
+
+
+@pytest.fixture()
+def rows(client):
+    downloads._exec("delete from downloads")
+    yield add_row
+    downloads._exec("delete from downloads")
+
+
+@pytest.mark.parametrize("status", ["queued", "processing"])
+def test_active_downloads_survive_the_history_limit(client, rows, status):
+    rows("active", status, 1)
+    (downloads.MEDIA_DIR / "active").mkdir(parents=True, exist_ok=True)
+    for i in range(downloads.HISTORY + 5):
+        rows(f"done-{i}", "error", 10 + i)
+    listed = [d["id"] for d in client.get("/api/downloads").json()["downloads"]]
+    downloads.cleanup()
+    left = {r["id"] for r in downloads._exec("select id from downloads")}
+    assert ("active" in listed, "active" in left) == (True, True)
+    assert (downloads.MEDIA_DIR / "active").is_dir()
+    assert left - {"active"} == {f"done-{i}" for i in range(5, downloads.HISTORY + 5)}
+
+
+def test_cleanup_keeps_the_folder_of_a_download_that_just_started(rows, monkeypatch):
+    real = downloads._exec
+
+    def exec_then_start(sql, params=()):
+        out = real(sql, params)
+        if "status in ('done'" in sql:
+            monkeypatch.setattr(downloads, "_exec", real)
+            rows("new", "processing", time.time())
+            (downloads.MEDIA_DIR / "new").mkdir()
+        return out
+
+    downloads.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(downloads, "_exec", exec_then_start)
+    downloads.cleanup()
+    assert (downloads.MEDIA_DIR / "new").is_dir()
+
+
+def test_second_copy_leaves_the_first_ones_data_alone(tmp_path):
+    port = _free_port()
+    env = {**os.environ, "PORT": str(port), "WORKBENCH_DATA_DIR": str(tmp_path),
+           "MEDIA_EXTRACTOR_DOWNLOADS_DIR": str(tmp_path / "Downloads")}
+    cmd = [sys.executable, "-m", "server"]
+    with open(tmp_path / "first.log", "w") as log:
+        first = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=log)
+    try:
+        url = f"http://127.0.0.1:{port}/healthz"
+        for _ in range(300):
+            try:
+                urllib.request.urlopen(url, timeout=5).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        db = sqlite3.connect(tmp_path / "downloads.sqlite3", isolation_level=None)
+        db.execute("insert into downloads (id, url, mode, status, created_at)"
+                   " values ('running', 'https://example.com/x', 'audio', 'processing', ?)", (time.time(),))
+        upload = tmp_path / "converter" / "uploads" / "abc" / "clip.mp4"
+        upload.parent.mkdir(parents=True)
+        upload.write_bytes(b"x")
+
+        second = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        status, = db.execute("select status from downloads where id = 'running'").fetchone()
+        db.close()
+        assert (status, upload.is_file()) == ("processing", True)
+        assert second.returncode != 0 and str(port) in second.stderr
+        urllib.request.urlopen(url, timeout=5).close()
+    finally:
+        first.terminate()
+        first.wait(20)
 
 
 def test_file_ids_are_checked(client):

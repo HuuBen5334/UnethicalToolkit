@@ -2,6 +2,7 @@
 client. Everything stays on this computer (127.0.0.1); nothing is uploaded anywhere."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -22,7 +23,18 @@ CHAT_MODEL = os.environ.get("CHAT_MODEL", "gemma3:12b")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "nomic-embed-text")
 DOWNLOAD_URL = "https://ollama.com/download"
 
-_client = httpx.Client(base_url=OLLAMA_URL, timeout=httpx.Timeout(300, connect=5))
+
+def is_loopback(url: str) -> bool:
+    host = httpx.URL(url).host
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+
+
+# trust_env: proxies from the environment or the system settings
+_client = httpx.Client(base_url=OLLAMA_URL, timeout=httpx.Timeout(300, connect=5),
+                       trust_env=not is_loopback(OLLAMA_URL))
 
 
 # ---- finding and starting Ollama ---------------------------------------------------

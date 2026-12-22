@@ -16,6 +16,7 @@ import shutil
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from pathlib import Path
 
 import pymupdf
@@ -73,6 +74,18 @@ class Reader:
             lines = [{"bbox": to_pdf(l["bbox"]), "text": l["text"], "spans": [span_json(s, to_pdf) for s in l["spans"]]}
                      for l in page_lines(page)]
             return {"page": pno + 1, "lines": lines}
+
+    def plain_text(self, path: str) -> Iterator[str]:
+        """Each page's text; other reads can go in between."""
+        pno = 0
+        while True:
+            with self.lock:
+                doc = self._open(path)
+                if pno >= doc.page_count:
+                    return
+                text = doc[pno].get_text("text")
+            yield text
+            pno += 1
 
     def forget(self, prefix: str) -> None:
         with self.lock:
@@ -443,7 +456,8 @@ class Workspace:
             if unchanged:
                 fast_copy(doc.original_file, tmp)         # exactly the bytes that were opened
             elif sec:
-                self.jobs.run(convert.save_rewrite, os.fspath(doc.current_file), os.fspath(tmp), sec)
+                self.jobs.run(convert.save_rewrite, os.fspath(doc.current_file), os.fspath(tmp), sec,
+                              os.fspath(doc.original_file))
             elif doc.info()["has_signatures"]:
                 fast_copy(doc.current_file, tmp)          # keep incremental updates (signatures)
             else:

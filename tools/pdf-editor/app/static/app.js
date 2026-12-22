@@ -1,12 +1,12 @@
 // PDF Editor front end: tabs, toolbar/menus, file I/O, Workbench bridge, keyboard, status.
 // Each document = backend Doc (versions, ops) + a pdf.js viewer iframe (reading, annotating, forms).
-import { api, postBytes, $, h, fmtBytes, basename, isTyping, ask, promptText, debounce, modKey, keyLabel, FILE_MANAGER, IS_MAC } from "./js/util.js";
+import { api, postBytes, $, h, fmtBytes, basename, isTyping, ask, promptText, debounce, modKey, keyLabel, pathText, FILE_MANAGER, IS_MAC } from "./js/util.js";
 import { Viewer } from "./js/viewer.js";
 import { Overlay } from "./js/overlay.js";
 import { Organizer } from "./js/organize.js";
 import { panel } from "./js/panel.js";
 import { TOOLS, MENUS } from "./js/tools.js";
-import { initAssistant, toggleAssistant, assistantOpen, docChanged, resumeChat, chatLabel } from "./js/assistant.js";
+import { initAssistant, toggleAssistant, assistantOpen, docChanged, resumeChat, forgetChat, chatLabel } from "./js/assistant.js";
 
 const wb = () => window.workbench || null;
 const S = { tabs: [], active: null, health: null, busy: 0, organizing: false, mode: null, dirtySent: null, globalQ: Promise.resolve() };
@@ -257,25 +257,30 @@ async function openDialog() {
   await openPaths(paths);
 }
 
+/** Resolves to the tab of the last one opened. */
 async function openPaths(paths) {
-  $("drop").classList.remove("on");
+  dropOn(false);
+  let tab = null;
   for (const p of paths || []) {
     if (!/\.pdf$/i.test(p)) { msg(`Skipped ${basename(p)}: not a PDF`, "err"); continue; }
-    await openPath(p);
+    tab = await openPath(p) || tab;
   }
+  return tab;
 }
 
 async function openPath(path, password) {
   try {
     const doc = await run(null, `Opening ${basename(path)}…`, () => api("/api/docs/open", password != null ? { path, password } : { path }));
-    addDoc(doc);
+    const tab = addDoc(doc);
     msg("");
+    return tab;
   } catch (e) {
-    if (e.code !== "password_required") return;
+    if (e.code !== "password_required") return null;
     const pw = await promptText(`“${basename(path)}” is password-protected`, "Enter the password to open it.",
       { password: true, okLabel: "Open", error: password != null ? "Wrong password. Try again." : "" });
     if (pw !== null) return openPath(path, pw);
     msg("");
+    return null;
   }
 }
 
@@ -532,7 +537,8 @@ function renderStatus() {
   set("stVer", `v${d.version}${d.last_op ? ` · ${d.last_op}` : ""}`);
   const pending = t.viewer.uncommitted;
   set("stSaved", t.dirty ? (pending ? "Unsaved changes (annotations/forms)" : "Unsaved changes") : "Saved", t.dirty ? "unsaved" : "");
-  set("stPath", "\u200E" + (d.security?.on_save ? "[password on save] " : "") + (d.path || "Not saved yet — use Save As"), "grow");
+  set("stPath", "", "grow");
+  $("stPath").append(pathText((d.security?.on_save ? "[password on save] " : "") + (d.path || "Not saved yet — use Save As")));
   $("stPath").title = d.path || "";
 }
 
@@ -547,7 +553,7 @@ const loadRecent = debounce(async () => {
   try {
     const r = await api("/api/recent");
     $("recent").replaceChildren(...(r.files?.length ? r.files.map((f) => h("div.r", { title: f.path, onclick: () => openPaths([f.path]) },
-      h("span", f.name), h("span.p", "\u200E" + f.path))) : [h("div.none", "Files you open appear here.")]));
+      h("span", f.name), h("span.p", pathText(f.path)))) : [h("div.none", "Files you open appear here.")]));
   } catch {}
   try {
     const { chats } = await api("/api/chats");
@@ -556,6 +562,7 @@ const loadRecent = debounce(async () => {
       h("button.close", { title: "Delete chat", onclick: async (e) => {
         e.stopPropagation();
         if (await ask("Delete this chat?", c.title || "", [{ label: "Cancel", value: null }, { label: "Delete", value: true, danger: true }])) {
+          forgetChat(c.id);
           await api(`/api/chats/${c.id}/delete`, {}).catch(() => {});
           loadRecent();
         }
@@ -624,13 +631,21 @@ async function closeRequest() {
 }
 
 // Host object the iframes talk to (see pdfe-embed.js).
-let dragTimer = null;
-const dropOn = (on) => { $("drop").classList.toggle("on", on); };
-function dragPing() { dropOn(true); clearTimeout(dragTimer); dragTimer = setTimeout(() => dropOn(false), 250); }
+let dragTimer = null, wbDrag = false;       // wbDrag: Workbench is following a file drag over this page
+/** `grab`: the drop area takes the drag itself instead of letting it through to what is under it. */
+function dropOn(on, grab = false) {
+  const c = $("drop").classList;
+  c.toggle("on", on);
+  c.toggle("grab", on && (grab || c.contains("grab")));
+}
+function dragPing(grab) { dropOn(true, grab); clearTimeout(dragTimer); dragTimer = setTimeout(() => dropOn(false), 250); }
 window.__pdfeHost = {
   viewerKey: (win, e) => { try { return handleKey(e, true); } catch { return false; } },
   viewerDrag: (win, type, e) => {
-    if (wb()) return;  // Workbench delivers file drops natively (onOpenFiles)
+    if (wb()) {        // Workbench delivers file drops (onOpenFiles); on Windows only those over this page, not the iframe
+      if (!IS_MAC && !wbDrag && (type === "dragenter" || type === "dragover")) dragPing(true);
+      return;
+    }
     if (type === "drop") { clearTimeout(dragTimer); dropOn(false); uploadFiles([...e.dataTransfer.files]); }
     else if (type !== "dragleave") dragPing();
   },
@@ -645,10 +660,12 @@ document.addEventListener("webviewerloaded", (e) => {
 
 // Browser drag & drop (outside Workbench).
 const isFileDrag = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-window.addEventListener("dragover", (e) => { if (!isFileDrag(e) || wb()) return; e.preventDefault(); dragPing(); });
+window.addEventListener("dragover", (e) => { if (!isFileDrag(e)) return; e.preventDefault(); if (!wb()) dragPing(); });
 window.addEventListener("drop", (e) => {
-  if (!isFileDrag(e) || wb()) return;
-  e.preventDefault(); clearTimeout(dragTimer); dropOn(false);
+  if (!isFileDrag(e)) return;
+  e.preventDefault();
+  if (wb()) return;
+  clearTimeout(dragTimer); dropOn(false);
   uploadFiles([...e.dataTransfer.files]);
 });
 
@@ -676,7 +693,7 @@ async function init() {
   if (wb()) {
     const w = wb();
     w.onOpenFiles((paths) => openPaths(paths));
-    w.onDrag((s) => dropOn(s === "enter"));
+    w.onDrag((s) => { clearTimeout(dragTimer); wbDrag = s === "enter"; dropOn(wbDrag); });
     w.onCloseRequest(() => closeRequest());
   }
   initAssistant({ activeTab: () => S.active, openPaths, onChatsChanged: () => { if (!S.active) loadRecent(); } });

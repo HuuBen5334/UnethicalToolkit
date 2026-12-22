@@ -30,7 +30,8 @@ DATA_DIR = osutil.data_dir()
 MEDIA_DIR = DATA_DIR / "media"
 DB_PATH = DATA_DIR / "downloads.sqlite3"
 FILE_TTL = 24 * 3600          # finished files are kept a day; Download saves a copy
-HISTORY = 50                  # rows shown in the list
+HISTORY = 50                  # finished rows shown in the list
+FINISHED = "status not in ('queued', 'processing')"
 WORKERS = 3
 
 router = APIRouter()
@@ -95,13 +96,14 @@ def cleanup() -> None:
         shutil.rmtree(MEDIA_DIR / row["id"], ignore_errors=True)
         _update(row["id"], status="expired", file_path=None)
     # Keep the history short; delete files of rows that fall off it.
-    for row in _exec(f"select id from downloads order by created_at desc limit -1 offset {HISTORY}"):
+    for row in _exec(f"select id from downloads where {FINISHED} order by created_at desc limit -1 offset {HISTORY}"):
         shutil.rmtree(MEDIA_DIR / row["id"], ignore_errors=True)
         _exec("delete from downloads where id = ?", (row["id"],))
     # Folders left without a row (e.g. a crash mid-download).
     if MEDIA_DIR.is_dir():
+        dirs = list(MEDIA_DIR.iterdir())  # before the rows: a new job adds its row first
         known = {r["id"] for r in _exec("select id from downloads where status in ('done','queued','processing')")}
-        for d in MEDIA_DIR.iterdir():
+        for d in dirs:
             if d.name not in known:
                 shutil.rmtree(d, ignore_errors=True)
 
@@ -224,7 +226,8 @@ def create_downloads(req: DownloadRequest):
 
 @router.get("/api/downloads")
 def list_downloads() -> dict[str, Any]:
-    rows = _exec(f"select * from downloads order by created_at desc limit {HISTORY}")
+    rows = _exec(f"select * from downloads where not ({FINISHED}) or id in (select id from downloads"
+                 f" where {FINISHED} order by created_at desc limit {HISTORY}) order by created_at desc")
     return {"downloads": [_serialize(r) for r in rows]}
 
 
