@@ -240,8 +240,14 @@ function renderStatus() {
   else if (o.pull_error) banner = `${esc(o.pull_error)} ${retry}`;
   else if (!o.embed_ready || !o.chat_ready) banner = `Getting the AI models ready (${esc(o.chat_model)}, ${esc(o.embed_model)})…`;
   else if (p.state === "error") banner = `Reading files failed: ${esc(p.error)}`;
-  else if (ix.failed.length) banner = `${ix.failed.length} file(s) couldn't be read (often scanned PDFs without text): ` +
-    ix.failed.slice(0, 3).map((f) => esc(base(f.path))).join(", ") + (ix.failed.length > 3 ? "…" : "");
+  else {
+    const names = (files, why) => files.length ? [`${files.length} file(s) ${why}: ` +
+      files.slice(0, 3).map((f) => esc(base(f.path))).join(", ") + (files.length > 3 ? "…" : "")] : [];
+    banner = [
+      ...names(ix.failed.filter((f) => !f.ai_unavailable), "couldn't be read (often scanned PDFs without text)"),
+      ...names(ix.failed.filter((f) => f.ai_unavailable), "not searchable yet because the local AI wasn't available (will be retried)"),
+    ].join("<br>");
+  }
   if ($("banner").innerHTML !== banner) $("banner").innerHTML = banner;
 
   $("status").textContent =
@@ -323,6 +329,7 @@ function renderChips() {
 function addResults(placeholders, files) {
   files.forEach((f, i) => {
     const a = placeholders[i] || { key: Math.random() };
+    if (placeholders[i] && !attached.includes(a)) return;  // detached meanwhile, or another chat now
     if (f.folder) { attached = attached.filter((b) => b !== a); return; }  // a folder is a source, not an attachment
     Object.assign(a, { name: f.name, path: f.path, pending: false, error: f.error });
     if (!attached.includes(a)) attached.push(a);
@@ -340,8 +347,9 @@ async function attachFiles() {
     let r = { cancelled: true };
     if (wb) { const paths = await wb.openFiles({ types: DOC_TYPES, multiple: true, title: "Choose documents to attach" }); if (paths?.length) r = await api("/api/sources/files", { paths }); }
     else r = await api("/api/sources/files", {});
+    const current = attached.includes(ph);
     attached = attached.filter((a) => a !== ph);
-    if (!r.cancelled) addResults([], r.files);
+    if (current && !r.cancelled) addResults([], r.files);
   } catch (e) { attached = attached.filter((a) => a !== ph); alert(e.message); }
   renderChips(); renderEmpty(); refreshNow(); $("q").focus();
 }
@@ -416,6 +424,9 @@ function renderSources(box, sources) {
   });
 }
 
+// What the server takes: it uses the last few turns and refuses longer messages.
+const recentTurns = (turns) => turns.slice(-6).map((t) => ({ ...t, content: t.content.slice(0, 20000) }));
+
 async function ask(question) {
   question = question.trim();
   if (!question || busy) return;
@@ -428,11 +439,12 @@ async function ask(question) {
   addMsg("user", att + esc(question));
   const box = addMsg("bot", `<div class="thinking">${scope.length ? "Reading the attached files" : "Searching your documents"}</div>`);
   let answer = "", sources = [];
+  const turns = history;   // New chat replaces the array
   controller = new AbortController();
   try {
     const r = await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-      body: JSON.stringify({ question, history, paths: scope.length ? scope.map((a) => a.path) : null }),
+      body: JSON.stringify({ question, history: recentTurns(turns), paths: scope.length ? scope.map((a) => a.path) : null }),
     });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "";
@@ -453,7 +465,7 @@ async function ask(question) {
   } finally {
     if (!answer && box.querySelector(".thinking")) box.innerHTML = `<p class="err">Stopped.</p>`;
     renderSources(box, sources);
-    if (answer) history.push({ role: "user", content: question }, { role: "assistant", content: answer });
+    if (answer) turns.push({ role: "user", content: question }, { role: "assistant", content: answer });
     busy = false; controller = null; $("send").textContent = "Send"; $("q").focus(); scrollDown();
   }
 }

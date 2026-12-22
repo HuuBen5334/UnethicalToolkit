@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,20 +21,36 @@ class Chunk:
     text: str
 
 
-def find_files(root: Path) -> list[Path]:
+def _skip_dir(name: str) -> bool:
+    return name.startswith(".") or name in SKIP_DIRS
+
+
+def _skip_file(name: str) -> bool:
+    return name.startswith((".", "~$")) or Path(name).suffix.lower() not in SUPPORTED
+
+
+def looks_at(root: Path, path: Path) -> bool:
+    """Whether find_files(root) would consider this path."""
+    if root not in path.parents:
+        return False
+    *dirs, name = path.relative_to(root).parts
+    return not _skip_file(name) and not any(map(_skip_dir, dirs))
+
+
+def find_files(root: Path, onerror: Callable[[OSError], None] | None = None) -> list[Path]:
+    """The supported files inside. onerror gets each folder or file that couldn't be read."""
     out: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS]
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        dirnames[:] = [d for d in dirnames if not _skip_dir(d)]
         for name in filenames:
-            if name.startswith((".", "~$")):
-                continue
             p = Path(dirpath) / name
-            if p.suffix.lower() in SUPPORTED and not p.is_symlink():
+            if not _skip_file(name) and not p.is_symlink():
                 try:
                     if p.stat().st_size <= MAX_FILE_MB * 1024 * 1024:
                         out.append(p)
-                except OSError:
-                    pass
+                except OSError as e:
+                    if onerror:
+                        onerror(e)
     return sorted(out)
 
 
