@@ -4,11 +4,13 @@ overwrites an existing one. Pure functions over Pillow; no web code here."""
 from __future__ import annotations
 
 import io
+import itertools
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from PIL import Image, ImageOps, ImageSequence, features
 
@@ -50,6 +52,11 @@ SAME = {"JPEG": "jpg", "MPO": "jpg", "PNG": "png", "WEBP": "webp", "GIF": "gif",
         "BMP": "bmp", "HEIF": "heic", "AVIF": "avif", "ICO": "png"}
 
 MAX_SIDE = 20000
+
+# What survives strip_metadata: only what the pixels, colours and animation need.
+KEEP_INFO = {"transparency", "background", "icc_profile", "nclx_profile", "content_light_level",
+             "mastering_display_colour_volume", "ambient_viewing_environment", "nominal_diffuse_white_luminance",
+             "pixel_aspect_ratio", "bit_depth", "duration", "loop", "disposal", "blend", "default_image"}
 
 
 class ImageError(Exception):
@@ -242,6 +249,13 @@ def _out_format(src_format: str, o: Options, has_alpha: bool, notes: list[str]) 
     return fmt
 
 
+def _strip(im: Image.Image) -> Image.Image:
+    """A copy without EXIF, GPS, XMP, IPTC or comments; encoders read them from the image itself."""
+    out = im.copy()                        # a copy also drops the EXIF Pillow caches on the image
+    out.info = {k: v for k, v in im.info.items() if k in KEEP_INFO}
+    return out
+
+
 def _metadata(src: Image.Image, im: Image.Image, o: Options, fmt: str) -> dict:
     """Keyword arguments for save(): colour profile always; EXIF unless stripped."""
     kw: dict = {}
@@ -325,18 +339,49 @@ def _encode_sized(im, fmt, o, meta, notes, frames=None) -> bytes:
     return best
 
 
-def output_path(src: Path, fmt: str, o: Options) -> Path:
+def output_paths(src: Path, fmt: str, o: Options) -> Iterator[Path]:
+    """The name for the result, then "name (2)", "name (3)"…"""
     folder = Path(o.out_dir).expanduser() if o.out_dir else src.parent
     stem = src.stem + o.suffix
     ext = FORMATS[fmt][1]
     if src.suffix.lower() in (".jpeg", ".jpe") and fmt == "jpg":
         ext = src.suffix.lstrip(".").lower()
-    p = folder / f"{stem}.{ext}"
-    n = 2
-    while p.exists():                       # never overwrite, the original least of all
-        p = folder / f"{stem} ({n}).{ext}"
-        n += 1
-    return p
+    yield folder / f"{stem}.{ext}"
+    for n in itertools.count(2):
+        yield folder / f"{stem} ({n}).{ext}"
+
+
+def _write_new(p: Path, data: bytes) -> None:
+    """Create p with data; FileExistsError if it's there, nothing left behind on failure."""
+    f = open(p, "xb")
+    try:
+        with f:
+            f.write(data)
+    except BaseException:
+        p.unlink(missing_ok=True)
+        raise
+
+
+def _save_new(paths: Iterator[Path], data: bytes) -> Path:
+    """Write data to the first free name. Never overwrites, the original least of all."""
+    dest = next(paths)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{uuid.uuid4().hex}.part")
+    _write_new(tmp, data)
+    try:
+        while True:
+            try:
+                try:
+                    os.link(tmp, dest)         # atomic "create only if missing"
+                except FileExistsError:
+                    raise
+                except (OSError, NotImplementedError):
+                    _write_new(dest, data)     # no hard links on this drive
+                return dest
+            except FileExistsError:
+                dest = next(paths)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def process(src: Path, o: Options, remove_bg: Callable[[Image.Image], Image.Image] | None = None) -> Result:
@@ -376,6 +421,9 @@ def process(src: Path, o: Options, remove_bg: Callable[[Image.Image], Image.Imag
                 im = _resize(im, o)
             fmt = _out_format(src_format, o, _has_alpha(im), notes)
             meta = _metadata(src_info, im, o, fmt)
+            if o.strip_metadata:
+                im = _strip(im)
+                frames = frames and [im, *map(_strip, frames[1:])]
             if frames and not FORMATS[fmt][4]:
                 frames = None
                 notes.append("Animated image: used the first frame.")
@@ -393,21 +441,10 @@ def process(src: Path, o: Options, remove_bg: Callable[[Image.Image], Image.Imag
     except (OSError, ValueError, SyntaxError) as e:
         raise ImageError(f"Couldn't process this image: {e}")
 
-    dest = output_path(src, fmt, o)
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f".{dest.name}.part")
-        tmp.write_bytes(data)
-        try:
-            os.link(tmp, dest)                 # atomic "create only if missing"
-            tmp.unlink()
-        except (OSError, NotImplementedError):
-            if dest.exists():
-                tmp.unlink(missing_ok=True)
-                dest = output_path(src, fmt, o)
-            os.replace(tmp, dest)
+        dest = _save_new(output_paths(src, fmt, o), data)
     except PermissionError:
-        raise ImageError(f"Can't write to {dest.parent}: permission denied.")
+        raise ImageError(f"Can't write to {o.out_dir or src.parent}: permission denied.")
     except OSError as e:
         raise ImageError(f"Couldn't save the result: {e.strerror or e}")
     return Result(str(dest), im.width, im.height, len(data), fmt, notes)
