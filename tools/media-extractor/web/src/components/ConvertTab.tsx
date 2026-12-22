@@ -43,7 +43,9 @@ const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 function mergeFiles(prev: FileInfo[], add: FileInfo[]): FileInfo[] {
   const seen = new Set(prev.map((f) => f.path));
-  return [...prev, ...add.filter((f) => !seen.has(f.path) && (seen.add(f.path), true))];
+  const fresh = new Map(add.map((f) => [f.path, f]));
+  const kept = prev.map((f) => (f.error && fresh.get(f.path)) || f);
+  return [...kept, ...add.filter((f) => !seen.has(f.path) && (seen.add(f.path), true))];
 }
 
 export default function ConvertTab({ route }: { route: Route }) {
@@ -121,6 +123,7 @@ export default function ConvertTab({ route }: { route: Route }) {
 
   useEffect(() => {
     if (!ok) return;
+    setError(null);
     converter
       .presets()
       .then(({ presets }) => setPresets(presets))
@@ -155,6 +158,25 @@ export default function ConvertTab({ route }: { route: Route }) {
     const first = infos.find((f) => !f.error);
     if (first) setSelected((cur) => cur ?? first.path);
   }, []);
+
+  // Read files again that were added before ffmpeg was ready.
+  useEffect(() => {
+    const unread = files.filter((f) => f.error_code === "ffmpeg_not_ready").map((f) => f.path);
+    if (!ok || !unread.length) return;
+    let stop = false;
+    converter
+      .probe(unread)
+      .then(({ files }) => {
+        if (stop) return;
+        const read = files.filter((f) => f.error_code !== "ffmpeg_not_ready");
+        if (read.length < files.length) checkHealth(); // ffmpeg is gone again
+        if (read.length) addInfos(read);
+      })
+      .catch((e) => !stop && setError((e as Error).message));
+    return () => {
+      stop = true;
+    };
+  }, [ok, files, addInfos, checkHealth]);
 
   const run = useCallback(async (label: string, work: () => Promise<{ files: FileInfo[] }>) => {
     setError(null);
@@ -306,7 +328,10 @@ export default function ConvertTab({ route }: { route: Route }) {
       return setError(need === "video" ? "None of the files has video." : need === "audio" ? "None of the files has audio." : "Add files first.");
     }
     const bad = eligible.filter((f) => rangeError(f, ranges[f.path]));
-    if (bad.length) return setError(`Fix the start/end of: ${bad.map((f) => f.name).join(", ")}.`);
+    if (bad.length) {
+      if (!bad.some((f) => f.path === selected)) setSelected(bad[0].path);
+      return setError(`Fix the start/end of: ${bad.map((f) => f.name).join(", ")}.`);
+    }
     if (op === "trim") {
       const noRange = eligible.filter((f) => ranges[f.path]?.start == null && ranges[f.path]?.end == null);
       if (noRange.length) return setError(`Set a start or end for: ${noRange.map((f) => f.name).join(", ")}.`);

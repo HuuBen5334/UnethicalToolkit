@@ -23,8 +23,13 @@ export default function Preview({ file, range, onRange }: Props) {
     if (ref.current && t != null) ref.current.currentTime = t;
   };
 
-  const invalid =
-    range.start != null && range.end != null && range.end <= range.start
+  const setStart = (start: number | null, badStart?: string) => onRange({ ...range, start, badStart });
+  const setEnd = (end: number | null, badEnd?: string) => onRange({ ...range, end, badEnd });
+
+  const badField = range.badStart !== undefined ? "Start" : range.badEnd !== undefined ? "End" : null;
+  const invalid = badField
+    ? `${badField} isn't a time. Type it like 1:23.5, or in seconds.`
+    : range.start != null && range.end != null && range.end <= range.start
       ? "End must be after start."
       : file.duration && range.start != null && range.start >= file.duration
         ? "Start is past the end of the file."
@@ -68,8 +73,8 @@ export default function Preview({ file, range, onRange }: Props) {
       <fieldset className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <legend className="mb-1 text-s text-ink-2">Use only part of this file (optional)</legend>
         <div className="flex items-center gap-1">
-          <TimeInput ariaLabel="Start time" value={range.start} placeholder="0:00" onCommit={(v) => onRange({ ...range, start: v })} />
-          <button type="button" className="btn-quiet" disabled={failed} onClick={() => onRange({ ...range, start: now() })}>
+          <TimeInput ariaLabel="Start time" value={range.start} badText={range.badStart} placeholder="0:00" onCommit={setStart} />
+          <button type="button" className="btn-quiet" disabled={failed} onClick={() => setStart(now())}>
             Set start here
           </button>
         </div>
@@ -77,10 +82,11 @@ export default function Preview({ file, range, onRange }: Props) {
           <TimeInput
             ariaLabel="End time"
             value={range.end}
+            badText={range.badEnd}
             placeholder={file.duration ? formatTime(Math.round(file.duration * 100) / 100) : "end"}
-            onCommit={(v) => onRange({ ...range, end: v })}
+            onCommit={setEnd}
           />
-          <button type="button" className="btn-quiet" disabled={failed} onClick={() => onRange({ ...range, end: now() })}>
+          <button type="button" className="btn-quiet" disabled={failed} onClick={() => setEnd(now())}>
             Set end here
           </button>
         </div>
@@ -104,6 +110,8 @@ export default function Preview({ file, range, onRange }: Props) {
 
 export function rangeError(file: FileInfo, r: Range | undefined): string | null {
   if (!r) return null;
+  if (r.badStart !== undefined) return "start isn't a time";
+  if (r.badEnd !== undefined) return "end isn't a time";
   if (r.start != null && r.end != null && r.end <= r.start) return "end is before start";
   if (file.duration && r.start != null && r.start >= file.duration) return "start is past the end";
   return null;
