@@ -249,6 +249,12 @@ def embed(texts: list[str], kind: str) -> list[list[float]]:
     return r.json()["embeddings"]
 
 
+def unavailable(e: Exception) -> bool:
+    """Whether every request would fail now: no answer from Ollama, or no such model (404)."""
+    return isinstance(e, httpx.TransportError) or (
+        isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 404)
+
+
 def chat_stream(messages: list[dict]) -> Iterator[str]:
     with _client.stream(
         "POST",
