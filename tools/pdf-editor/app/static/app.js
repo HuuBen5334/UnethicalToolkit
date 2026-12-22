@@ -309,19 +309,25 @@ async function save(t = S.active, as = false) {
     return await run(t, "Saving…", async () => {
       await commitNow(t, true);
       let path = null;
-      const ask = async () => {
+      const pick = async () => {
         let p = await pickSave(t.doc.name, ["pdf"]);
         if (p && !/\.pdf$/i.test(p)) p += ".pdf";
         return p;
       };
-      if (as || !t.doc.path) { path = await ask(); if (!path) { msg(""); return false; } }
-      let doc;
-      try { doc = await api(`/api/docs/${t.id}/save`, path ? { path } : {}); }
-      catch (e) {
-        if (e.code !== "needs_path" || path) throw e;
-        path = await ask();
-        if (!path) { msg(""); return false; }
-        doc = await api(`/api/docs/${t.id}/save`, { path });
+      if (as || !t.doc.path) { path = await pick(); if (!path) { msg(""); return false; } }
+      let doc, overwrite = false;
+      while (!doc) {
+        try { doc = await api(`/api/docs/${t.id}/save`, { path, overwrite }); }
+        catch (e) {
+          if (e.code === "changed_on_disk") {
+            const choice = await ask(`“${t.doc.name}” changed on disk`, e.message,
+              [{ label: "Cancel", value: null }, { label: "Save As…", value: "as" }, { label: "Overwrite", value: "overwrite", danger: true }]);
+            if (choice === "overwrite") { overwrite = true; continue; }
+            path = choice && await pick();
+          } else if (e.code === "needs_path" && !path) path = await pick();
+          else throw e;
+          if (!path) { msg(""); return false; }
+        }
       }
       setDoc(t, doc);
       msg(`Saved ${doc.name}`, "ok", doc.path);

@@ -56,6 +56,16 @@ def shutdown_endpoint() -> dict:
     return {"ok": True}
 
 
+def dist_file(path: str) -> Path | None:
+    """The file in dist/ for a URL path. Checked as text first: on Windows, looking at
+    a \\\\host\\share path already connects to that host."""
+    parts = path.split("/")
+    if any(p in ("", ".", "..") or "\\" in p or ":" in p for p in parts):
+        return None
+    file = DIST.joinpath(*parts)
+    return file if file.is_file() and DIST in file.resolve().parents else None
+
+
 @app.get("/{path:path}", include_in_schema=False)
 def page(path: str):
     """The single-page app: real files from dist/, index.html for its routes."""
@@ -64,9 +74,8 @@ def page(path: str):
     index = DIST / "index.html"
     if not index.is_file():
         return HTMLResponse(NOT_BUILT, status_code=503, headers={"Cache-Control": "no-cache"})
-    target = (DIST / path).resolve()
-    if path and DIST in target.parents and target.is_file():
-        return FileResponse(target)
+    if file := dist_file(path):
+        return FileResponse(file)
     return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 

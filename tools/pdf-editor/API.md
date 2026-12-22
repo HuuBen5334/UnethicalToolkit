@@ -85,7 +85,7 @@ Doc = {
 | `POST /api/docs/{id}/commit` | raw bytes from pdf.js `pdfDocument.saveDocument()`; header `X-PDF-Editor: 1` | `Doc`, a new version containing the viewer's annotation and form changes |
 | `POST /api/docs/{id}/op` | `{op, args}` (see Ops) | `{doc: Doc, result: {...}}` |
 | `POST /api/docs/{id}/undo` / `redo` | `{}` | `Doc` |
-| `POST /api/docs/{id}/save` | `{path?}` (omit = Save; given = Save As; must end in `.pdf`) | `Doc`. Save with `path: null` → **409** `{code: "needs_path"}` |
+| `POST /api/docs/{id}/save` | `{path?, overwrite?: false}` (`path` omitted = Save; given = Save As; must end in `.pdf`) | `Doc`. Save with `path: null` on a document that has no file yet → **409** `{code: "needs_path"}`. The document's own file was changed by another app since it was opened or last saved (Save, or Save As onto the same path) → **409** `{code: "changed_on_disk"}` and the file is left alone; `overwrite: true` replaces it anyway. A deleted file is written again |
 | `POST /api/docs/{id}/close` | `{}` | `{ok: true}` (deletes the working folder) |
 | `POST /api/docs/{id}/extract` | `{pages: [n]}` | new unsaved `Doc` named `"<stem> (pages a-b).pdf"` |
 | `POST /api/docs/{id}/split` | `{mode: "every"\|"ranges"\|"bookmarks", value, out_dir}`; `every`: value = N pages per file; `ranges`: value = `"1-3,4,5-9"`; `bookmarks`: value = outline level (1) | `{files: [path]}`, named `"<stem> - part N.pdf"` (bookmarks: `"<stem> - <title>.pdf"`) |
@@ -138,7 +138,7 @@ a clear `detail`.
 | `set_security` | `{user_password?: "", owner_password?: "", allow: {print, copy, modify, annotate, forms}}` | AES-256, applied at save |
 | `remove_security` | `{}` | |
 | `metadata` | `{title?, author?, subject?, keywords?}` | |
-| `sanitize` | `{metadata: true, javascript: true, attachments: true, links: false, annotations: false, xmp: true}` | `result: {removed: {...counts}}` |
+| `sanitize` | `{metadata: true, javascript: true, attachments: true, links: false, annotations: false, xmp: true}` | `result: {removed: {...counts}}`. `attachments` empties every embedded file, however it's referenced; if any is left → 500 `{code: "attachments_left"}` and no new version. Popups go with their annotation |
 | `bookmarks` | `{outline: [[level, title, page]]}` | replaces the outline |
 
 ## Workbench bridge (when the page runs inside Workbench)

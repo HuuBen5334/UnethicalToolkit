@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import hashlib
 import io
 import os
 import re
@@ -46,6 +47,14 @@ def fast_copy(src: str | Path, dst: str | Path) -> None:
     shutil.copyfile(src, dst)
 
 
+def disk_id(path: str | Path) -> dict:
+    """What identifies a file's contents on disk."""
+    with open(path, "rb") as f:
+        sha = hashlib.file_digest(f, "sha256").hexdigest()
+        st = os.fstat(f.fileno())
+    return {"mtime_ns": st.st_mtime_ns, "size": st.st_size, "sha256": sha}
+
+
 def temp_beside(dest: Path) -> Path:
     """A temp file name in dest's folder (so os.replace is atomic)."""
     return dest.parent / f".{dest.name}.{secrets.token_hex(4)}.tmp"
@@ -54,15 +63,18 @@ def temp_beside(dest: Path) -> Path:
 _replace = os.replace       # (tests stand in a failing one)
 
 
-def replace_into(tmp: str | Path, dest: str | Path) -> None:
+def replace_into(tmp: str | Path, dest: str | Path, check=None) -> None:
     """Atomically put `tmp` in place of `dest` (os.replace), for files the user sees.
 
     On Windows a file that another app has open (Acrobat, Word, a preview) or that is
     read-only can't be replaced; say so clearly instead of a bare PermissionError.
-    A virus scanner or the search indexer may hold a new file for a moment: retry."""
+    A virus scanner or the search indexer may hold a new file for a moment: retry.
+    `check()` runs before every try and may raise to leave `dest` alone."""
     tries = 6 if sys.platform == "win32" else 1
     for i in range(tries):
         try:
+            if check:
+                check()
             _replace(tmp, dest)
             return
         except PermissionError:

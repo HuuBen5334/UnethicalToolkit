@@ -155,6 +155,13 @@ namespace Workbench
         private void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
             var uri = e.Uri ?? "";
+            if (tool.Dirty && e.NavigationKind != CoreWebView2NavigationKind.NewDocument)
+            {
+                // The page's own Reload and Back (its right-click menu) ask first, like Ctrl+R.
+                e.Cancel = true;
+                BeginInvoke((Action)tool.ReloadOrStart);
+                return;
+            }
             if (uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) || tool.SameOrigin(uri)) return;
             e.Cancel = true;
             if (Uri.TryCreate(uri, UriKind.Absolute, out var u)) Shell.OpenExternal(u);
@@ -200,12 +207,14 @@ namespace Workbench
             switch (e.ProcessFailedKind)
             {
                 case CoreWebView2ProcessFailedKind.BrowserProcessExited:
+                    tool.Dirty = false;  // gone with the page
                     broken = true;
                     WebEnvironment.Invalidate();
                     if (tool.State == ToolState.Running)
                         BeginInvoke((Action)(() => Load(tool.Url)));
                     break;
                 case CoreWebView2ProcessFailedKind.RenderProcessExited:
+                    tool.Dirty = false;
                     if (tool.State == ToolState.Running)
                         BeginInvoke((Action)(() => Load(tool.Url)));
                     break;
