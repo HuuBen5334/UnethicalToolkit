@@ -313,19 +313,19 @@ namespace Workbench
         }
 
         private void Tell(string title, string text, MessageBoxIcon icon) =>
-            MessageBox.Show(form, text, title, MessageBoxButtons.OK, icon);
+            Dialogs.Tell(form, title, text, icon);
 
         private void Fallback(string text, string page)
         {
-            if (MessageBox.Show(form, text + "\n\nOpen the download page?", "Updating Workbench",
-                                MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes
+            if (Dialogs.Confirm(form, "Updating Workbench", text + "\n\nOpen the download page?",
+                                MessageBoxIcon.Information, "Yes", "No")
                 && page != null && page.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 Shell.Open(page);
         }
     }
 
     /// "Workbench x is available": Update Now (Yes), Later (No), Skip This Version (Ignore).
-    internal sealed class UpdatePrompt : Form
+    internal sealed class UpdatePrompt : ThemedForm
     {
         public UpdatePrompt(string title, string text, string notes)
         {
@@ -369,7 +369,7 @@ namespace Workbench
     }
 
     /// Download progress with Cancel.
-    internal sealed class DownloadProgress : Form
+    internal sealed class DownloadProgress : ThemedForm
     {
         private readonly ProgressBar bar = new ProgressBar { Width = 360, Style = ProgressBarStyle.Marquee };
         private readonly Label label = new Label { AutoSize = true };

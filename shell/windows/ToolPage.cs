@@ -98,7 +98,7 @@ namespace Workbench
             try
             {
                 var env = await WebEnvironment.Get();
-                web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = SystemColors.Window };
+                web = new WebView2 { Dock = DockStyle.Fill };
                 web.KeyDown += (s, e) => host.HandleWebKey(e);
                 Controls.Add(web);
                 status.BringToFront();
@@ -234,12 +234,11 @@ namespace Workbench
                     switch (e.Kind)
                     {
                         case CoreWebView2ScriptDialogKind.Alert:
-                            MessageBox.Show(owner, e.Message, tool.M.Name);
+                            Dialogs.Tell(owner, tool.M.Name, e.Message);
                             e.Accept();
                             break;
                         case CoreWebView2ScriptDialogKind.Confirm:
-                            if (MessageBox.Show(owner, e.Message, tool.M.Name, MessageBoxButtons.OKCancel) == DialogResult.OK)
-                                e.Accept();
+                            if (Dialogs.Confirm(owner, tool.M.Name, e.Message)) e.Accept();
                             break;
                         case CoreWebView2ScriptDialogKind.Prompt:
                             bool secret = e.Message.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0;

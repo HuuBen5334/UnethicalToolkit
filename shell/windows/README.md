@@ -12,7 +12,8 @@ It does what the Mac shell does; [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTUR
 | `ChildProcess.cs` | Starts processes suspended in a Job Object (`KILL_ON_JOB_CLOSE`) with output going to the log; sends CTRL_BREAK |
 | `ToolPage.cs` | One WebView2 per tool, the navigation rules, downloads, script dialogs and the `window.workbench` bridge (host side) |
 | `bridge.js` | `window.workbench` (page side), including native file drops |
-| `Dialogs.cs` | Status pane, download notice, prompts, the unsaved-changes question, PDF printing |
+| `Theme.cs` | Every colour, light and dark, and following the Windows setting; `ThemedForm` is the base of every window |
+| `Dialogs.cs` | Status pane, download notice, messages, prompts, the unsaved-changes question, PDF printing |
 | `Native.cs` | Win32/COM interop |
 | `installer.iss` | Inno Setup 6, per-user installer |
 | `build.ps1` | Builds `Output\Workbench-Setup.exe` (used by CI) |
@@ -70,6 +71,9 @@ stage/opens.iss                             Open With entries from every tool's 
 Then it runs `iscc installer.iss`. Build Media Extractor's `web/dist` first; CI does this.
 
 To check that it compiles on any OS: `dotnet build shell/windows -c Release`.
+
+`tests/test-theme.ps1 -Exe <built Workbench.exe>` checks that colours stay in `Theme.cs`, dark mode contrast, and
+switching between light and dark (used by CI).
 
 For development you can point the app at another tools folder or uv:
 `WORKBENCH_TOOLS_DIR=C:\path\to\tools`, `WORKBENCH_UV=C:\path\to\uv.exe`. Set

@@ -263,6 +263,9 @@ jobs:
       - name: shell/windows/build.ps1
         shell: pwsh
         run: ./shell/windows/build.ps1
+      - name: Light and dark theme (colours, contrast, live switching)
+        shell: powershell
+        run: ./shell/windows/tests/test-theme.ps1 -Exe shell/windows/stage/app/Workbench.exe
       - name: Check the installer
         shell: pwsh
         run: |
