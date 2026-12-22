@@ -41,6 +41,7 @@ export function initAssistant(host) {
 }
 
 export const assistantOpen = () => A.open;
+export const assistantCovers = () => A.open && narrow.matches;
 
 export function toggleAssistant(on = !A.open) {
   const held = $("assistant").contains(document.activeElement);
@@ -176,11 +177,12 @@ async function send() {
   ta.value = ""; autosize(ta);
   renderLog();
   chat.abort = new AbortController();
+  const { signal } = chat.abort;
   renderInput();
   say("Thinking…");
   try {
     const r = await fetch("/api/assistant/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: chat.abort.signal,
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
       body: JSON.stringify({ question: q, chat_id: chat.id, doc_id: t ? t.doc.id : null }),
     });
     if (!r.ok) {
@@ -216,7 +218,7 @@ async function send() {
       chat.error = reply.error;
       if (A.chat === chat && !ta.value.trim()) { ta.value = q; autosize(ta); }
     }
-    if (A.chat === chat) { renderLog(); if (!reply.error) say("Answer ready"); }
+    if (A.chat === chat) { renderLog(); if (!reply.error) say(signal.aborted ? "Stopped" : "Answer ready"); }
     renderInput();
     A.host.onChatsChanged?.();
   }
@@ -242,7 +244,7 @@ function renderAbout() {
 function renderInput() {
   const b = $("asSend"), busy = !!A.chat?.abort, text = !!$("asText").value.trim();
   b.textContent = busy ? "Stop" : "Send";
-  b.disabled = !busy && !text;
+  b.setAttribute("aria-disabled", !busy && !text);      // not `disabled`: that drops the keyboard focus
   b.className = !busy && text && A.status?.chat_ready ? "primary" : "";
 }
 function showError(text) { $("asError").hidden = !text; $("asError").textContent = text || ""; }

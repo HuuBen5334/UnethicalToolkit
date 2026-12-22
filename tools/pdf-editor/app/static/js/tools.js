@@ -28,13 +28,13 @@ function apply(ctx, fn, { keepOpen = false } = {}) {
 function orderList(items, { name, title, extra, none }) {
   const list = h("ul.list");
   const render = (key) => {
-    const button = (glyph, word, i, on, fn) => h("button.quiet.small", { disabled: !on, title: word, "data-key": `${word} ${i}`, "aria-label": `${word}: ${name(items[i])}`, onclick: fn }, glyph);
+    const button = (glyph, word, i, on, fn) => h("button.quiet.small", { "aria-disabled": on ? null : "true", title: word, "data-key": `${word} ${i}`, "aria-label": `${word}: ${name(items[i])}`, onclick: () => { if (on) fn(); } }, glyph);
     const swap = (i, to, word) => { [items[i], items[to]] = [items[to], items[i]]; render(`${word} ${to}`); };
     list.replaceChildren(...(items.length ? items.map((it, i) => h("li.li", h("span.t.cut", { title: title(it) }, name(it)), extra?.(it),
       button("↑", "Move up", i, i > 0, () => swap(i, i - 1, "Move up")),
       button("↓", "Move down", i, i < items.length - 1, () => swap(i, i + 1, "Move down")),
       button("×", "Remove", i, true, () => { items.splice(i, 1); render(`Remove ${Math.min(i, items.length - 1)}`); }))) : [h("li.none", none)]));
-    if (key) ([...list.querySelectorAll("button")].find((b) => b.dataset.key === key && !b.disabled) || list.querySelector("button:not(:disabled)") || $("panelTitle")).focus();
+    if (key) ([...list.querySelectorAll("button")].find((b) => b.dataset.key === key) || $("panelTitle")).focus();
   };
   render();
   return { el: list, render };
@@ -87,7 +87,7 @@ export const TOOLS = {
         const args = { after: after.get(), path };
         if (pages.get().trim()) args.pages = parseRanges(pages.get(), 1e6);
         for (;;) {
-          try { return await ctx.op("insert_file", args, "Inserting pages…", { quiet: true }); }
+          try { return await ctx.op("insert_file", args, "Inserting pages…"); }
           catch (e) {
             if (e.code !== "password_required") throw e;
             const pw = await promptText(`“${basename(path)}” is password-protected`, "Enter its password to insert its pages.", { password: true, error: args.password ? "Wrong password." : "" });

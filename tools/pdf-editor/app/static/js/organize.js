@@ -11,6 +11,7 @@ export class Organizer {
     this.anchor = null;
     this.size = +(localStorage.getItem("pdfe.thumbSize") || 160);
     this.dragging = null;
+    this.queue = Promise.resolve();
 
     const b = (label, title, fn, cls = "quiet") => h("button", { title, onclick: fn, class: cls }, label);
     this.countEl = h("span.count", { role: "status" });
@@ -63,9 +64,10 @@ export class Organizer {
   refresh(newSel) {
     if (!this.visible || !this.tab) return;
     const n = this.tab.doc.page_count;
-    if (newSel) this.sel = new Set(newSel);
+    if (newSel) { this.sel = new Set(newSel); this.anchor = newSel[0]; }
+    this.anchor = Math.min(this.anchor || 1, n);
     this.sel = new Set([...this.sel].filter((p) => p >= 1 && p <= n));
-    if (!this.sel.size) this.sel.add(Math.min(this.anchor || 1, n));
+    if (!this.sel.size) this.sel.add(this.anchor);
     this.render(true);
   }
 
@@ -135,8 +137,10 @@ export class Organizer {
       const cells = [...this.grid.children], cols = Math.max(1, cells.filter((c) => c.offsetTop === cells[0].offsetTop).length);
       const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols, Home: -n, End: n }[e.key];
       if (e.altKey) {
-        const s = this.selection();
-        if (s.length) this.move(s, step < 0 ? Math.max(1, s[0] + step) : Math.min(n + 1, s.at(-1) + 1 + step));
+        this.next(() => {
+          const s = this.selection(), end = this.tab.doc.page_count + 1;
+          return s.length && this.move(s, step < 0 ? Math.max(1, s[0] + step) : Math.min(end, s.at(-1) + 1 + step));
+        });
         return;
       }
       const from = this.anchor || 1, p = Math.max(1, Math.min(n, from + step));
@@ -147,8 +151,15 @@ export class Organizer {
     }
   }
 
+  /** After the change under way, so it works on the page numbers that change leaves. */
+  next(fn) {
+    const tab = this.tab;
+    this.queue = this.queue.then(() => (this.tab === tab ? fn() : null)).catch((e) => this.ctx.msg(e.message, "err"));
+  }
+
   /** Run a page action on the selection. */
-  async act(kind, angle) {
+  act(kind, angle) { this.next(() => this.run(kind, angle)); }
+  async run(kind, angle) {
     const pages = this.selection();
     if (!pages.length) return;
     const n = this.tab.doc.page_count;
@@ -206,7 +217,6 @@ export class Organizer {
     const order = [...rest.slice(0, idx), ...moving, ...rest.slice(idx)];
     if (order.every((p, i) => p === i + 1)) return;
     const newSel = moving.map((_, i) => idx + i + 1);
-    this.anchor = newSel[0];
     await this.ctx.op("reorder", { order }, `Moving ${moving.length} page(s)…`, newSel);
   }
 }

@@ -6,7 +6,7 @@ import { Overlay } from "./js/overlay.js";
 import { Organizer } from "./js/organize.js";
 import { panel } from "./js/panel.js";
 import { TOOLS, MENUS } from "./js/tools.js";
-import { initAssistant, toggleAssistant, assistantOpen, docChanged, resumeChat, forgetChat, chatLabel } from "./js/assistant.js";
+import { initAssistant, toggleAssistant, assistantOpen, assistantCovers, docChanged, resumeChat, forgetChat, chatLabel } from "./js/assistant.js";
 
 const wb = () => window.workbench || null;
 const S = { tabs: [], active: null, health: null, busy: 0, organizing: false, mode: null, dirtySent: null, globalQ: Promise.resolve() };
@@ -134,8 +134,13 @@ function cycleTabs(dir) {
   activate(all[(i + dir + all.length) % all.length]);
 }
 
+/** Asked again while it is closing (key repeat, a double click): the same close, not a second one. */
 async function closeTab(t) {
-  if (!t) return false;
+  if (!S.tabs.includes(t)) return false;
+  t.closing ||= closeNow(t).finally(() => { t.closing = null; });
+  return t.closing;
+}
+async function closeNow(t) {
   const held = t.el.contains(document.activeElement);
   flush(t);
   await t.queue;
@@ -166,8 +171,11 @@ function run(t, label, fn) {
     S.busy++; if (t) { t.busy++; renderTab(t); }
     spinner();
     if (label) msg(label);
-    try { return await fn(); }
-    catch (e) { msg(e.message || String(e), "err"); throw e; }
+    try {
+      const r = await fn();
+      if (label && $("msg").textContent === label) msg("");
+      return r;
+    } catch (e) { msg(e.message || String(e), "err"); throw e; }
     finally { S.busy--; if (t) { t.busy--; renderTab(t); } spinner(); }
   });
   const settled = p.catch(() => {});
@@ -422,6 +430,7 @@ async function redo() {
 function startMode(mode, { label, hint, onExit } = {}) {
   const t = S.active;
   if (!t || S.organizing) return;
+  if (assistantCovers()) toggleAssistant(false);
   stopMode();
   S.mode = mode;
   S.modeExit = onExit;
@@ -440,7 +449,7 @@ function stopMode(name) {
   for (const t of S.tabs) t.overlay.stop();
   $("modebar").hidden = true;
   exit?.();
-  if (held && S.active) { S.active.viewer.iframe.focus(); S.active.viewer.focus(); }
+  if (held) focusPage();
 }
 
 async function getText(t, page) {
@@ -470,6 +479,7 @@ async function setOrganize(on) {
   if (on === S.organizing) return;
   if (on) {
     if (!t) return;
+    if (assistantCovers()) toggleAssistant(false);
     stopMode();
     flush(t);
     await run(t, null, () => commitNow(t, false)).catch(() => {});
@@ -589,7 +599,7 @@ function msg(text, kind = "", path = null) {
   m.setAttribute("role", kind === "err" ? "alert" : "status");
   m.replaceChildren(text ? h("span", { dir: "auto" }, text) : "");
   if (path) m.append(wb() ? h("button.link", { title: path, onclick: () => wb().reveal(path) }, `Show in ${FILE_MANAGER}`) : h("span.note", path));
-  if (text && kind === "err") m.append(h("button.quiet.small", { "aria-label": "Dismiss this message", title: "Dismiss", onclick: () => msg("") }, "×"));
+  if (text && kind === "err") m.append(h("button.quiet.small", { "aria-label": "Dismiss this message", title: "Dismiss", onclick: () => { msg(""); if (panel.isOpen) $("panelTitle").focus(); else focusPage(); } }, "×"));
 }
 function spinner() { $("spinner").hidden = S.busy <= 0; }
 
@@ -726,14 +736,16 @@ function handleKey(e, fromViewer) {
 }
 window.addEventListener("keydown", (e) => { if (handleKey(e, false)) { e.preventDefault(); e.stopPropagation(); } }, true);
 
+function focusPage() {
+  if (S.organizing) $("organize").querySelector(".org-grid").focus();
+  else if (S.active) { S.active.viewer.iframe.focus(); S.active.viewer.focus(); }
+  else $("startOpen").focus();
+}
 /** F6: go round the toolbar, tabs, page, tool panel, assistant and status bar. */
 function nextArea(dir) {
-  const page = () => {
-    if (S.organizing) $("organize").querySelector(".org-grid").focus();
-    else if (S.active) { S.active.viewer.iframe.focus(); S.active.viewer.focus(); }
-    else $("startOpen").focus();
-  };
-  const areas = [[$("toolbar"), () => cmdButton("open").focus()], [$("tabs"), () => nameOf(S.active).focus()], [$("main"), page],
+  closeMenu(true);
+  showDetails(false, true);
+  const areas = [[$("toolbar"), () => cmdButton("open").focus()], [$("tabs"), () => nameOf(S.active).focus()], [$("main"), focusPage],
     [$("panel"), () => $("panelTitle").focus()], [$("assistant"), () => $("asText").focus()], [$("status"), () => $("detailsBtn").focus()]]
     .filter(([el]) => !el.hidden && !el.inert && (el.id !== "status" || S.active));
   const at = areas.findIndex(([el]) => el.contains(document.activeElement));
@@ -809,6 +821,7 @@ window.addEventListener("blur", () => setTimeout(() => { if (document.activeElem
 new ResizeObserver(() => nameOf(S.active).scrollIntoView({ block: "nearest", inline: "nearest" })).observe($("tabs"));
 const cramped = matchMedia("(max-width: 68rem)");      // no room for the page, a tool panel and the assistant at once
 panel.onOpen = () => { if (cramped.matches && assistantOpen()) toggleAssistant(false); };
+cramped.addEventListener("change", () => { if (panel.isOpen) panel.onOpen(); });
 
 async function init() {
   if (wb()) {

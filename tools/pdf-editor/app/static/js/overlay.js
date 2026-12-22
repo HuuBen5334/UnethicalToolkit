@@ -143,7 +143,8 @@ const norm = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0
 export function rectMode(opts) {
   const drawn = new WeakMap();                      // item → its box on the page
   let at = null;                                    // the item that has, or last had, the keyboard
-  const changed = (ov, it) => { ov.refresh(it.page); opts.onChange?.(mode.items, true); drawn.get(it)?.focus({ preventScroll: true }); };
+  const changed = (ov, it) => { ov.refresh(it.page); opts.onChange?.(mode.items, true); show(drawn.get(it)); };
+  const show = (box) => { box?.focus({ preventScroll: true }); box?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
   const remove = (ov, it) => { mode.items = mode.items.filter((i) => i !== it); ov.refresh(it.page); opts.onChange?.(mode.items); };
   /** Arrows move a box by 10 points, with Shift they move its far corner, with Alt they go point by point. */
   const onKey = (ov, it, e) => {
@@ -209,13 +210,23 @@ export function rectMode(opts) {
       for (const p of new Set([...old, page])) ov.refresh(p);
       opts.onChange?.(mode.items);
     },
-    /** Without a mouse: put a box in the middle of the current page and give it the keyboard. */
+    /** Without a mouse: put a box in the middle of what shows of the current page and give it the keyboard. */
     place(ov) {
-      const page = ov.v.currentPage, vp = ov.v.pageView(page)?.viewport;
+      const page = ov.v.currentPage, view = ov.v.pageView(page), vp = view?.viewport;
       if (!vp) return;
+      const seen = ov.v.app.appConfig.mainContainer.getBoundingClientRect(), pg = view.div.getBoundingClientRect();
+      /** Along one axis: the box's [start, end] inside the part of the page that shows. */
+      const span = (from, to, start, size, share) => {
+        let a = Math.max(0, from - start), z = Math.min(size, to - start);
+        if (z <= a) [a, z] = [0, size];
+        const len = Math.min(size * share, (z - a) * 0.8), at = (a + z - len) / 2;
+        return [at, at + len];
+      };
+      const [x0, x1] = span(seen.left, seen.right, pg.left + view.div.clientLeft, vp.width, 0.4);
+      const [y0, y1] = span(seen.top, seen.bottom, pg.top + view.div.clientTop, vp.height, 0.16);
       const old = mode.items.filter((i) => !i.preview).map((i) => i.page);
       if (!opts.multi) mode.items = mode.items.filter((i) => i.preview);
-      const it = { page, rect: norm(vp.convertToPdfPoint(vp.width * 0.3, vp.height * 0.42), vp.convertToPdfPoint(vp.width * 0.7, vp.height * 0.58)) };
+      const it = { page, rect: norm(vp.convertToPdfPoint(x0, y0), vp.convertToPdfPoint(x1, y1)) };
       mode.items.push(it);
       for (const p of old) ov.refresh(p);
       changed(ov, it);

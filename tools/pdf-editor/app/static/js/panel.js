@@ -9,7 +9,8 @@ export const panel = {
   get isOpen() { return !!current; },
   /** open({title, body: Node[], buttons: [{label, primary?, danger?, onclick, id?}], onClose?, key?}) */
   open({ title, body = [], buttons = [], onClose, key }) {
-    const opener = current?.opener || document.activeElement;
+    const from = document.activeElement;
+    const opener = from === document.body || $("panel").contains(from) ? current?.opener : from;
     this.close();
     current = { onClose, key, opener };
     $("panelTitle").textContent = title;
