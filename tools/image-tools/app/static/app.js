@@ -372,6 +372,7 @@ function watchModel() {
 
 async function refreshInfo() {
   try { S.info = await api("/api/info"); } catch (e) { msg(e.message, "err"); return; }
+  $("addFiles").title = `Add images (${S.info.platform === "mac" ? "⌘O" : "Ctrl+O"})`;
   renderModel();
   updateRun();
 }
