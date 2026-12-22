@@ -52,16 +52,16 @@ def test_attach_files_and_chat(client, tmp_path, monkeypatch):
     with client.stream("POST", "/api/chat", json={"question": "How much is the rent?", "paths": [lease]}) as resp:
         assert resp.status_code == 200
         events = [json.loads(line) for line in resp.iter_lines() if line]
-    assert events[0]["type"] == "sources" and events[-1]["type"] == "done"
-    assert all(s["path"] == lease for s in events[0]["sources"])
-    assert events[0]["sources"][0]["page"] == 1
+    assert [e["type"] for e in events] == ["chat", "sources", "token", "saved", "token", "done"]
+    assert all(s["path"] == lease for s in events[1]["sources"])
+    assert events[1]["sources"][0]["page"] == 1
     assert "".join(e["text"] for e in events if e["type"] == "token") == "Rent is $2,150 a month [1]."
     assert "2,150" in seen["messages"][-1]["content"]          # the lease was read in full
 
     # Without attachments: hybrid search over every source.
     with client.stream("POST", "/api/chat", json={"question": "Pena Palace tickets in Sintra"}) as resp:
         events = [json.loads(line) for line in resp.iter_lines() if line]
-    found = [s["name"] for s in events[0]["sources"]]
+    found = [s["name"] for s in events[1]["sources"]]
     assert len(found) == 3 and "Lisbon-trip.md" in found[:2]     # every source searched (fake embeddings)
 
     for p in paths:
@@ -166,4 +166,6 @@ def test_ollama_retry_endpoint(client, monkeypatch):
 def test_page_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "Doc Chat" in r.text
-    assert "ollama/retry" in r.text and "window.workbench" in r.text
+    js, css = client.get("/app.js"), client.get("/app.css")
+    assert "ollama/retry" in js.text and "window.workbench" in js.text and js.headers["content-type"].startswith("text/javascript")
+    assert ":root" in css.text and css.headers["content-type"].startswith("text/css")
