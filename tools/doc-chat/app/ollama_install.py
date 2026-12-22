@@ -184,7 +184,7 @@ class Installer:
 
     def _run(self) -> None:
         file = self.work / (self.name or "download")
-        lock = None
+        lock, error = None, ""
         try:
             lock = self._take_lock()
             expected = self._expected_sha256()
@@ -195,17 +195,19 @@ class Installer:
                 raise InstallError("The download is damaged (its checksum doesn't match). Try again.")
             self.state = "installing"
             self._install(file, self.work)
-            self.state = "done"
-            log.info("Ollama installed")
         except InstallError as e:
-            self.state, self.error = "error", str(e)
-        except (OSError, subprocess.SubprocessError) as e:
-            self.state, self.error = "error", f"Couldn't install Ollama: {e}"
-        finally:
-            file.unlink(missing_ok=True)
-            if lock:
-                lock.unlink(missing_ok=True)
-        if self.state == "error":
-            log.warning("Ollama install failed: %s", self.error)
+            error = str(e)
+        except Exception as e:  # noqa: BLE001 - whatever failed, unlock and say so
+            error = f"Couldn't install Ollama: {e}"
+        for f in (file, lock) if lock else ():      # without the lock, the download is another tool's
+            try:
+                f.unlink(missing_ok=True)
+            except OSError as e:
+                log.warning("couldn't delete %s: %s", f, e)
+        if error:
+            log.warning("Ollama install failed: %s", error)
+            self.error, self.state = error, "error"
         else:
+            log.info("Ollama installed")
             self.on_done()
+            self.state = "done"
