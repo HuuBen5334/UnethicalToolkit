@@ -2,7 +2,8 @@
 # and (for a pushed tag v*) publishes both on the GitHub Release for that tag, so
 # https://github.com/HuuBen5334/UnethicalToolkit/releases/latest/download/<asset> works.
 #
-# Pull requests run the same tests and builds, and publish nothing.
+# Pull requests run the same tests and builds, and publish nothing. Tests and builds run at
+# the same time; only publishing waits for all of them.
 #
 # Release:  git tag v1.0.0 && git push origin v1.0.0
 # Dry run:  Actions → Release → Run workflow (builds and uploads artifacts, publishes nothing)
@@ -27,12 +28,30 @@ env:
   PYTHON_VERSION: "3.12"    # the tools' "python" in tool.json
 
 jobs:
+  tools:
+    name: List the tools
+    runs-on: ubuntu-latest
+    outputs:
+      ids: ${{ steps.list.outputs.ids }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list
+        run: |
+          ids=()
+          for f in tools/*/tool.json; do
+            dir="$(dirname "$f")"; id="$(basename "$dir")"
+            if [ -d "$dir/tests" ] || ls "$dir"/test_*.py >/dev/null 2>&1; then ids+=("$id"); else echo "::notice::$id: no tests, skipped"; fi
+          done
+          echo "ids=$(jq -cn '$ARGS.positional' --args "${ids[@]}")" | tee -a "$GITHUB_OUTPUT"
+
   test:
-    name: Tests (${{ matrix.os }})
+    name: Test ${{ matrix.tool }} (${{ matrix.os }})
+    needs: tools
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        tool: ${{ fromJSON(needs.tools.outputs.ids) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,38 +59,39 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-          cache-dependency-glob: "tools/*/requirements*.txt"
+          cache-dependency-glob: "tools/${{ matrix.tool }}/requirements*.txt"
+          cache-suffix: ${{ matrix.tool }}
       - name: Cache Media Extractor's test ffmpeg
+        if: matrix.tool == 'media-extractor'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/ffmpeg-bin
           key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/media-extractor/server/ffbin.py') }}
-      - name: pytest each tool
+      - name: pytest
         shell: bash
+        working-directory: tools/${{ matrix.tool }}
         env:
           UV_PYTHON_PREFERENCE: only-managed
           MEDIA_EXTRACTOR_TEST_BIN_DIR: ${{ runner.temp }}/ffmpeg-bin
         run: |
           set -euo pipefail
-          failed=()
-          for dir in tools/*/; do
-            dir="${dir%/}"; id="$(basename "$dir")"
-            [ -f "$dir/tool.json" ] || { echo "::notice::$id: no tool.json, skipped"; continue; }
-            if [ ! -d "$dir/tests" ] && ! ls "$dir"/test_*.py >/dev/null 2>&1; then
-              echo "::notice::$id: no tests, skipped"; continue
-            fi
-            echo "::group::$id"
-            venv="$RUNNER_TEMP/venv-$id"
-            uv venv --python "$PYTHON_VERSION" "$venv"
-            reqs=()
-            [ -f "$dir/requirements.txt" ] && reqs+=(-r "$dir/requirements.txt")
-            [ -f "$dir/requirements-dev.txt" ] && reqs+=(-r "$dir/requirements-dev.txt")
-            uv pip install --python "$venv" "${reqs[@]}" pytest
-            if [ -x "$venv/Scripts/python.exe" ]; then py="$venv/Scripts/python.exe"; else py="$venv/bin/python"; fi
-            if (cd "$dir" && "$py" -m pytest -q); then :; else failed+=("$id"); fi
-            echo "::endgroup::"
-          done
-          if [ ${#failed[@]} -gt 0 ]; then echo "::error::tests failed: ${failed[*]}"; exit 1; fi
+          venv="$RUNNER_TEMP/venv"
+          uv venv --python "$PYTHON_VERSION" "$venv"
+          reqs=()
+          for f in requirements.txt requirements-dev.txt; do [ ! -f "$f" ] || reqs+=(-r "$f"); done
+          uv pip install --python "$venv" ${reqs[@]+"${reqs[@]}"} pytest
+          if [ -x "$venv/Scripts/python.exe" ]; then py="$venv/Scripts/python.exe"; else py="$venv/bin/python"; fi
+          "$py" -m pytest -q
+
+  uninstallers:
+    name: Uninstaller (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Mac uninstaller (throwaway installs in a temp folder)
         if: runner.os == 'macOS'
         run: bash uninstall/tests/test-mac.sh
@@ -79,6 +99,22 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./uninstall/tests/test-windows.ps1
+
+  release-rule:
+    name: Publishing waits for every job
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The release job names every other job
+        run: |
+          python3 - <<'EOF'
+          import sys, yaml
+          jobs = yaml.safe_load(open(".github/workflows/release.yml"))["jobs"]
+          missing = set(jobs) - {"release"} - set(jobs["release"]["needs"])
+          if missing:
+              sys.exit(f"::error::add to the release job's needs: {', '.join(sorted(missing))}")
+          print(f"release waits for all {len(jobs) - 1} other jobs")
+          EOF
 
   web:
     name: Media Extractor page
@@ -222,7 +258,7 @@ jobs:
 
   mac:
     name: Build Workbench-mac.zip
-    needs: [test, web]
+    needs: web
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -247,7 +283,7 @@ jobs:
 
   windows:
     name: Build Workbench-Setup.exe
-    needs: [test, web]
+    needs: web
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -397,7 +433,7 @@ jobs:
   release:
     name: Publish the release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [mac, windows, setup-windows]
+    needs: [release-rule, tools, test, uninstallers, web, setup-windows, mac, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
