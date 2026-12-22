@@ -575,19 +575,14 @@ namespace Workbench
             e.Cancel = true;
             if (quitting) return;
             if (dialogOpen) { System.Media.SystemSounds.Beep.Play(); return; }
-            if (!discardConfirmed)
-            {
-                if (!Dialogs.ConfirmDiscard(this, tools, "Quit")) { BringWindowToFront(); return; }
-                discardConfirmed = true;
-            }
+            if (!discardConfirmed && !Dialogs.ConfirmDiscard(this, tools, "Quit")) { BringWindowToFront(); return; }
             SaveWindow();
             quitting = true;
             Hide();
             _ = QuitAsync();
         }
 
-        /// Before quitting for an update: no dialog open, and unsaved work confirmed. Then Close()
-        /// quits without asking again.
+        /// Before quitting for an update: no dialog open, and unsaved work confirmed.
         public bool ReadyToQuitForUpdate()
         {
             if (quitting) return false;
@@ -597,12 +592,16 @@ namespace Workbench
                                 MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return false;
             }
-            if (!discardConfirmed)
-            {
-                if (!Dialogs.ConfirmDiscard(this, tools, "Update")) { BringWindowToFront(); return false; }
-                discardConfirmed = true;
-            }
-            return true;
+            if (Dialogs.ConfirmDiscard(this, tools, "Update")) return true;
+            BringWindowToFront();
+            return false;
+        }
+
+        /// Right after ReadyToQuitForUpdate: quits without asking again.
+        public void QuitForUpdate()
+        {
+            discardConfirmed = true;
+            Close();
         }
 
         private async Task QuitAsync()
