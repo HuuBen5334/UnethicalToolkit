@@ -31,7 +31,7 @@ namespace Workbench
         private int closeSeq;
         private bool showingStatus = true;
         private bool messagePage;                // the status pane is up, not the web page
-        private DateTime lastDownload = DateTime.MinValue;
+        private ulong? replacedBy;               // the navigation whose content (or error page) last replaced the page
 
         private static string bridgeTemplate;
 
@@ -118,6 +118,7 @@ namespace Workbench
                 core.NavigationStarting += OnNavigationStarting;
                 core.FrameNavigationStarting += OnFrameNavigationStarting;
                 core.NewWindowRequested += OnNewWindowRequested;
+                core.ContentLoading += (s, e) => replacedBy = e.NavigationId;
                 core.NavigationCompleted += OnNavigationCompleted;
                 core.WebMessageReceived += OnWebMessage;
                 core.DownloadStarting += OnDownloadStarting;
@@ -192,9 +193,8 @@ namespace Workbench
             if (e.IsSuccess) { if (tool.State == ToolState.Running) ShowWeb(); return; }
             var s = e.WebErrorStatus;
             if (s == CoreWebView2WebErrorStatus.OperationCanceled) return;
-            // A navigation that became a download "fails" too.
-            if ((DateTime.UtcNow - lastDownload).TotalSeconds < 5 &&
-                (s == CoreWebView2WebErrorStatus.ConnectionAborted || s == CoreWebView2WebErrorStatus.Unknown)) return;
+            // A link that became a download "fails" too, before DownloadStarting, but leaves the page in place.
+            if (replacedBy != e.NavigationId && !showingStatus) return;
             if (tool.State == ToolState.Running && !messagePage)
                 ShowStatus($"Lost connection to {tool.M.Name}.", "Press Ctrl+R to reload.", retry: true);
             else if (tool.State == ToolState.Running)
@@ -260,7 +260,6 @@ namespace Workbench
 
         private void OnDownloadStarting(object sender, CoreWebView2DownloadStartingEventArgs e)
         {
-            lastDownload = DateTime.UtcNow;
             string dir = Native.DownloadsFolder();
             string path;
             try
