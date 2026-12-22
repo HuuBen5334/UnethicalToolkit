@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 import subprocess
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import unquote
@@ -19,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import ollama, sysutil
+from .chats import ChatStore, NoSuchChat, new_chat
 from .extract import MAX_FILE_MB, SUPPORTED
 from .index import Index
 
@@ -31,7 +34,10 @@ WHOLE_FILE_CHARS = 24_000            # attached files this small are read in ful
 NATIVE_PICKER = sysutil.IS_MAC       # osascript pickers; elsewhere the page uses Workbench or the browser
 UNSUPPORTED = "Unsupported type. Use PDF, Word (.docx), Markdown or text."
 
+STOPPED = "Stopped before it finished."
+
 index = Index(DATA_DIR / "index.db")
+chats = ChatStore(DATA_DIR / "chats")
 ollama.manager.log_dir = DATA_DIR / "logs"
 
 
@@ -75,6 +81,16 @@ async def local_only(request: Request, call_next):
 @app.get("/")
 def home() -> FileResponse:
     return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/app.css")
+def css() -> FileResponse:
+    return FileResponse(STATIC / "app.css", media_type="text/css", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/app.js")
+def js() -> FileResponse:
+    return FileResponse(STATIC / "app.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/health")
@@ -248,15 +264,60 @@ def ollama_install(_: dict | None = None) -> dict:
 
 # ---- chat -----------------------------------------------------------------
 
-class Turn(BaseModel):
-    role: str = Field(pattern="^(user|assistant)$")
-    content: str = Field(max_length=20000)
+HISTORY = 6                          # earlier messages the model sees
+
+
+@app.get("/api/chats")
+def list_chats() -> dict:
+    return {"chats": chats.list()}
+
+
+def _chat(cid: str) -> dict:
+    try:
+        return chats.get(cid)
+    except NoSuchChat:
+        raise HTTPException(404, "This chat was deleted.") from None
+    except OSError as e:
+        raise HTTPException(500, f"This chat can't be read: {e}.") from None
+
+
+@app.get("/api/chats/{cid}")
+def get_chat(cid: str) -> dict:
+    c = _chat(cid)
+    for f in c["files"]:
+        f["error"] = None if index.has_file(f["path"]) else "No longer in your sources."
+    return c
+
+
+@app.post("/api/chats/{cid}/delete")
+def delete_chat(cid: str, _: dict | None = None) -> dict:
+    try:
+        chats.delete(cid)
+    except NoSuchChat:
+        raise HTTPException(404, "No such chat.") from None
+    except OSError as e:
+        raise HTTPException(500, f"This chat couldn't be deleted: {e}") from None
+    return {"deleted": cid}
 
 
 class ChatIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
-    history: list[Turn] = Field(default_factory=list, max_length=40)
+    chat_id: str | None = None                                    # None = start a chat
     paths: list[str] | None = Field(default=None, max_length=50)  # attached files = scope
+
+
+class Answer(StreamingResponse):
+    """Closes its generator when the page stops reading, so what was answered so far is saved right away."""
+
+    def __init__(self, events: Iterator[str], **kw) -> None:
+        super().__init__(events, **kw)
+        self.events = events
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.events.close()
 
 
 SYSTEM = """You are a helpful assistant that answers questions about the user's own documents.
@@ -272,6 +333,7 @@ def _label(src: dict) -> str:
 
 @app.post("/api/chat")
 def chat(body: ChatIn) -> StreamingResponse:
+    c = _chat(body.chat_id) if body.chat_id else new_chat(body.question)
     if not index.sources:
         raise HTTPException(400, "Add a folder or attach files first.")
     scope = None
@@ -279,35 +341,62 @@ def chat(body: ChatIn) -> StreamingResponse:
         scope = [p for p in body.paths if index.has_file(p)]
         if not scope:
             raise HTTPException(400, "The attached files aren't readable yet.")
+    history = [{"role": m["role"], "content": m["content"]} for m in c["messages"][-HISTORY:]]
     # Follow-ups ("what about the second one?") search better with the previous question.
-    prev = [t.content for t in body.history if t.role == "user"][-1:]
+    prev = [m["content"] for m in history if m["role"] == "user"][-1:]
     query = " ".join(prev + [body.question])
     # Small attached files are read whole (best for "summarize this"); otherwise
     # the best passages, from the attached files only if there are any.
-    sources = (index.full_text(scope, WHOLE_FILE_CHARS) if scope else None) \
+    found = (index.full_text(scope, WHOLE_FILE_CHARS) if scope else None) \
         or index.search(query, k=8 if scope else 6, paths=scope)
 
     context = "\n\n".join(
-        f"[{i}] ({_label(s)})\n{s['text']}" for i, s in enumerate(sources, 1)
+        f"[{i}] ({_label(s)})\n{s['text']}" for i, s in enumerate(found, 1)
     ) or "(no matching passages found)"
-    messages = [{"role": "system", "content": SYSTEM}]
-    messages += [t.model_dump() for t in body.history[-6:]]
-    messages.append({"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {body.question}"})
+    messages = [{"role": "system", "content": SYSTEM}, *history,
+                {"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {body.question}"}]
+    sources = [{"n": i, "path": s["path"], "name": Path(s["path"]).name, "page": s["page"],
+                "snippet": s["text"][:300]} for i, s in enumerate(found, 1)]
+    files = [{"path": p, "name": Path(p).name} for p in scope or []]
+    asked = {"id": secrets.token_hex(4), "role": "user", "content": body.question,
+             "files": [f["name"] for f in files]}
+    reply = {"id": secrets.token_hex(4), "role": "assistant", "content": "", "sources": sources,
+             "incomplete": STOPPED}
 
-    def events():
-        yield json.dumps({
-            "type": "sources",
-            "sources": [
-                {"n": i, "path": s["path"], "name": Path(s["path"]).name, "page": s["page"],
-                 "snippet": s["text"][:300]}
-                for i, s in enumerate(sources, 1)
-            ],
-        }) + "\n"
+    def events() -> Iterator[str]:
+        def event(kind: str, **data) -> str:
+            return json.dumps({"type": kind, **data}) + "\n"
+
+        answer: list[str] = []
+        incomplete, saved, unsaved = STOPPED, False, None
+        yield event("chat", id=c["id"], title=c["title"])
+        yield event("sources", sources=sources)
         try:
             for piece in ollama.chat_stream(messages):
-                yield json.dumps({"type": "token", "text": piece}) + "\n"
-        except Exception as e:
-            yield json.dumps({"type": "error", "error": str(e)}) + "\n"
-        yield json.dumps({"type": "done"}) + "\n"
+                answer.append(piece)
+                yield event("token", text=piece)
+                if len(answer) == 1:        # saved once the page has the first word; it may stop or close any time
+                    try:
+                        chats.add(c, files, [asked, {**reply, "content": piece}])
+                        saved = True
+                    except OSError as e:
+                        unsaved = e
+                    if saved:
+                        yield event("saved")
+            incomplete = None if answer else "The AI model gave no answer."
+        except Exception as e:  # noqa: BLE001 - shown in the page
+            incomplete = str(e) or type(e).__name__
+        finally:
+            if saved:
+                try:
+                    chats.finish(c["id"], reply["id"], "".join(answer), incomplete)
+                except (OSError, NoSuchChat) as e:
+                    unsaved = e
+        if incomplete:
+            yield event("error", error=incomplete)
+        if unsaved:
+            log.warning("couldn't save chat %s: %s", c["id"], unsaved)
+            yield event("unsaved", error=f"This answer couldn't be saved: {unsaved}")
+        yield event("done")
 
-    return StreamingResponse(events(), media_type="application/x-ndjson")
+    return Answer(events(), media_type="application/x-ndjson")
