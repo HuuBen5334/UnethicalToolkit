@@ -57,8 +57,12 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "openwith"; Description: "Add Workbench to ""Open with"" for PDF and media files (your default apps stay the same)"; GroupDescription: "File types:"
 
 [InstallDelete]
-; An update replaces the tools completely (a tool removed upstream must not linger).
-Type: filesandordirs; Name: "{app}\tools"
+; An update replaces each tool completely. The folder can be one the user already had, so
+; only Workbench's own tools go: keep a tool listed here and below after removing it.
+Type: filesandordirs; Name: "{app}\tools\doc-chat"
+Type: filesandordirs; Name: "{app}\tools\image-tools"
+Type: filesandordirs; Name: "{app}\tools\media-extractor"
+Type: filesandordirs; Name: "{app}\tools\pdf-editor"
 
 [Files]
 Source: "{#StageDir}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -92,7 +96,11 @@ Type: filesandordirs; Name: "{localappdata}\Workbench\envs"
 Type: filesandordirs; Name: "{localappdata}\Workbench\python"
 Type: filesandordirs; Name: "{localappdata}\Workbench\cache"
 Type: filesandordirs; Name: "{localappdata}\Workbench\webview2"
-Type: filesandordirs; Name: "{app}\tools"
+Type: filesandordirs; Name: "{app}\tools\doc-chat"
+Type: filesandordirs; Name: "{app}\tools\image-tools"
+Type: filesandordirs; Name: "{app}\tools\media-extractor"
+Type: filesandordirs; Name: "{app}\tools\pdf-editor"
+Type: dirifempty; Name: "{app}\tools"
 
 [Code]
 const
