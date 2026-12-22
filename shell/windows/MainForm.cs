@@ -14,7 +14,7 @@ using System.Windows.Forms;
 
 namespace Workbench
 {
-    internal sealed class MainForm : Form
+    internal sealed class MainForm : ThemedForm
     {
         public const string SourceUrl = "https://github.com/HuuBen5334/UnethicalToolkit";
 
@@ -26,7 +26,7 @@ namespace Workbench
         private readonly ListBox sidebar = new ListBox();
         private readonly Panel content = new Panel { Dock = DockStyle.Fill };
         private readonly Toast toast = new Toast();
-        private readonly ToolTip tip = new ToolTip();
+        private readonly ThemedToolTip tip = new ThemedToolTip();
         private readonly ContextMenuStrip sideMenu = new ContextMenuStrip();
         private List<string> openedEarly;
         private bool dialogOpen;
@@ -77,9 +77,6 @@ namespace Workbench
             sidebar.BringToFront();   // the list fills what the button leaves
             split.Panel2.Controls.Add(content);
             split.SplitterWidth = Math.Max(1, (int)(1 * k));
-            split.BackColor = SystemColors.ControlLight;
-            split.Panel1.BackColor = SystemColors.Control;
-            split.Panel2.BackColor = SystemColors.Window;
             content.Controls.Add(toast);
             content.Resize += (s, e) => { if (toast.Visible) toast.Reposition(); };
 
@@ -98,6 +95,16 @@ namespace Workbench
             Shown += (s, e) => Launched();
             updater = new Updater(this, settings);
             Resize += (s, e) => { if (WindowState != FormWindowState.Minimized) lastState = WindowState; };
+        }
+
+        public override void ApplyTheme(Palette p)
+        {
+            base.ApplyTheme(p);
+            split.BackColor = p.Line;  // the line between the sidebar and the page
+            split.Panel1.BackColor = p.Chrome;
+            split.Panel2.BackColor = p.Content;
+            sidebar.BackColor = p.Chrome;
+            tip.ApplyTheme();
         }
 
         // ---------------------------------------------------------------- tools
@@ -137,10 +144,10 @@ namespace Workbench
             foreach (var t in tools.Where(t => t.M.Autostart)) t.Start();
             if (tools.Count == 0)
             {
-                content.Controls.Add(new Label
+                content.Controls.Add(new MutedLabel
                 {
                     Text = $"No tools found in {Paths.Tools}", Dock = DockStyle.Fill,
-                    TextAlign = ContentAlignment.MiddleCenter, ForeColor = SystemColors.GrayText,
+                    TextAlign = ContentAlignment.MiddleCenter,
                 });
                 if (openedEarly.Count > 0) System.Media.SystemSounds.Beep.Play();
                 openedEarly = null;
@@ -264,22 +271,17 @@ namespace Workbench
         /// "Check for Updates" under the tool list (the same check as Help > Check for Updates…).
         private Control UpdatesButton(float k)
         {
-            var b = new Button
+            var b = new SidebarButton
             {
                 Text = "Check for Updates",
                 Dock = DockStyle.Bottom,
                 Height = (int)(36 * k),
-                FlatStyle = FlatStyle.Flat,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding((int)(10 * k), 0, 0, 0),
-                BackColor = SystemColors.Control,
                 Font = Font,
                 Cursor = Cursors.Hand,
                 TabStop = false,
             };
-            b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = SystemColors.ControlLight;
-            b.Paint += (s, e) => e.Graphics.DrawLine(SystemPens.ControlLight, 0, 0, b.Width, 0);  // a line above it
             b.Click += (s, e) => updater.Check(userInitiated: true);
             return b;
         }
@@ -291,7 +293,6 @@ namespace Workbench
             sidebar.DrawMode = DrawMode.OwnerDrawFixed;
             sidebar.ItemHeight = (int)(34 * k);
             sidebar.IntegralHeight = false;
-            sidebar.BackColor = SystemColors.Control;
             sidebar.Font = Font;
             foreach (var t in tools) sidebar.Items.Add(t);
             sidebar.DrawItem += DrawToolItem;
@@ -333,6 +334,7 @@ namespace Workbench
             if (e.Index < 0 || e.Index >= tools.Count) return;
             var t = tools[e.Index];
             var g = e.Graphics;
+            var p = Theme.Current;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             float k = sidebar.DeviceDpi / 96f;
@@ -342,7 +344,7 @@ namespace Workbench
             if (selected)
             {
                 var sel = Rectangle.Inflate(r, -(int)(6 * k), -(int)(2 * k));
-                var color = sidebar.Focused ? Color.FromArgb(70, SystemColors.Highlight) : Color.FromArgb(30, 0, 0, 0);
+                var color = sidebar.Focused ? p.SelectedFocus : p.Selected;
                 using (var path = Rounded(sel, (int)(5 * k)))
                 using (var b = new SolidBrush(color)) g.FillPath(b, path);
             }
@@ -352,26 +354,47 @@ namespace Workbench
             else
             {
                 using (var path = Rounded(iconRect, (int)(4 * k)))
-                using (var b = new SolidBrush(Color.FromArgb(110, 110, 120))) g.FillPath(b, path);
+                using (var b = new SolidBrush(p.Badge)) g.FillPath(b, path);
                 using (var f = new Font(sidebar.Font.FontFamily, sidebar.Font.SizeInPoints * 0.9f, FontStyle.Bold))
-                    TextRenderer.DrawText(g, t.M.Name.Substring(0, 1).ToUpperInvariant(), f, iconRect, Color.White,
+                    TextRenderer.DrawText(g, t.M.Name.Substring(0, 1).ToUpperInvariant(), f, iconRect, p.BadgeText,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             }
             int dot = (int)(8 * k);
             int dotX = r.Right - (int)(16 * k) - dot;
             var textRect = new Rectangle(iconRect.Right + (int)(8 * k), r.Y, dotX - iconRect.Right - (int)(14 * k), r.Height);
-            TextRenderer.DrawText(g, t.M.Name, sidebar.Font, textRect, SystemColors.ControlText,
+            TextRenderer.DrawText(g, t.M.Name, sidebar.Font, textRect, p.ChromeText,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             Color? dc;
             switch (t.State)
             {
-                case ToolState.Running: dc = Color.FromArgb(52, 199, 89); break;
-                case ToolState.Starting: case ToolState.Stopping: dc = Color.FromArgb(255, 204, 0); break;
-                case ToolState.Failed: dc = Color.FromArgb(255, 59, 48); break;
+                case ToolState.Running: dc = p.Running; break;
+                case ToolState.Starting: case ToolState.Stopping: dc = p.Busy; break;
+                case ToolState.Failed: dc = p.Failed; break;
                 default: dc = null; break;
             }
             if (dc is Color c)
                 using (var b = new SolidBrush(c)) g.FillEllipse(b, dotX, r.Y + (r.Height - dot) / 2, dot, dot);
+        }
+
+        private sealed class SidebarButton : Button, IThemed
+        {
+            public SidebarButton()
+            {
+                FlatStyle = FlatStyle.Flat;
+                FlatAppearance.BorderSize = 0;
+            }
+
+            public void ApplyTheme(Palette p)
+            {
+                BackColor = p.Chrome;
+                FlatAppearance.MouseOverBackColor = p.Hover;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                using (var line = new Pen(Theme.Current.Line)) e.Graphics.DrawLine(line, 0, 0, Width, 0);  // above it
+            }
         }
 
         private static GraphicsPath Rounded(Rectangle r, int radius)
@@ -554,10 +577,10 @@ namespace Workbench
         private void About()
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
-            MessageBox.Show(this,
+            Dialogs.Tell(this, "About Workbench",
                 $"Workbench {v.Major}.{v.Minor}.{v.Build}\n\nLocal tools in one window.\n" +
                 $"Free software under the GNU AGPL v3.0.\nSource code: {SourceUrl}\n\n" +
-                $"Data: {Paths.Data}", "About Workbench", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                $"Data: {Paths.Data}", MessageBoxIcon.Information);
         }
 
         // ---------------------------------------------------------------- closing and quitting
@@ -586,10 +609,10 @@ namespace Workbench
         public bool ReadyToQuitForUpdate()
         {
             if (quitting) return false;
-            if (dialogOpen || OwnedForms.Any(f => f.Visible))
+            if (dialogOpen || OwnedForms.Any(f => f.Visible && !Dialogs.IsMessage(f)))
             {
-                MessageBox.Show(this, "Close the open dialog, then try the update again.", "Updating Workbench",
-                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialogs.Tell(this, "Updating Workbench", "Close the open dialog, then try the update again.",
+                             MessageBoxIcon.Information);
                 return false;
             }
             if (Dialogs.ConfirmDiscard(this, tools, "Update")) return true;

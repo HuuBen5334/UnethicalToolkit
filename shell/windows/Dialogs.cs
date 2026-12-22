@@ -14,11 +14,11 @@ using Microsoft.Web.WebView2.WinForms;
 namespace Workbench
 {
     /// "Starting…", "Setting up… (log tail)", "Couldn't start. [Retry]".
-    internal sealed class StatusPane : UserControl
+    internal sealed class StatusPane : UserControl, IThemed
     {
         private readonly ProgressBar spinner = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
         private readonly Label title = new Label { AutoSize = false, TextAlign = ContentAlignment.MiddleCenter };
-        private readonly Label detail = new Label { AutoSize = false, TextAlign = ContentAlignment.TopCenter };
+        private readonly MutedLabel detail = new MutedLabel { AutoSize = false, TextAlign = ContentAlignment.TopCenter };
         private readonly TextBox log = new TextBox
         {
             Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Horizontal,
@@ -32,17 +32,19 @@ namespace Workbench
 
         public StatusPane()
         {
-            BackColor = SystemColors.Window;
-            ForeColor = SystemColors.WindowText;
             Font = SystemFonts.MessageBoxFont;
             title.Font = new Font(Font.FontFamily, Font.SizeInPoints * 1.35f, FontStyle.Bold);
-            detail.ForeColor = SystemColors.GrayText;
             log.Font = new Font("Consolas", Font.SizeInPoints * 0.95f);
-            log.BackColor = SystemColors.Control;
             retry.Click += (s, e) => Retry?.Invoke();
             showLog.LinkClicked += (s, e) => ShowLog?.Invoke();
             Controls.AddRange(new Control[] { spinner, title, detail, log, retry, showLog });
             Resize += (s, e) => Arrange();
+        }
+
+        public void ApplyTheme(Palette p)
+        {
+            BackColor = p.Content;
+            ForeColor = p.Text;
         }
 
         public void Set(string titleText, string detailText, bool busy, string logText, bool canRetry)
@@ -98,27 +100,32 @@ namespace Workbench
     }
 
     /// The download notice at the bottom of the window, with Show in folder.
-    internal sealed class Toast : Panel
+    internal sealed class Toast : Panel, IThemed
     {
-        private readonly Label text = new Label { AutoSize = true, ForeColor = Color.FromArgb(242, 242, 242), BackColor = Color.Transparent };
+        private readonly Label text = new Label { AutoSize = true, BackColor = Color.Transparent };
         private readonly LinkLabel show = new LinkLabel
         {
-            Text = "Show in folder", AutoSize = true, LinkColor = Color.FromArgb(140, 190, 255),
-            ActiveLinkColor = Color.White, BackColor = Color.Transparent,
+            Text = "Show in folder", AutoSize = true, BackColor = Color.Transparent,
         };
-        private readonly Label close = new Label { Text = "✕", AutoSize = true, ForeColor = Color.FromArgb(190, 190, 190), Cursor = Cursors.Hand, BackColor = Color.Transparent };
+        private readonly Label close = new Label { Text = "✕", AutoSize = true, Cursor = Cursors.Hand, BackColor = Color.Transparent };
         private readonly Timer timer = new Timer();
         private string path;
 
         public Toast()
         {
             Visible = false;
-            BackColor = Color.FromArgb(43, 43, 43);
             Font = SystemFonts.MessageBoxFont;
             Controls.AddRange(new Control[] { text, show, close });
             show.LinkClicked += (s, e) => { if (path != null) Native.RevealInExplorer(path); Hide(); };
             close.Click += (s, e) => Hide();
             timer.Tick += (s, e) => { timer.Stop(); Hide(); };
+        }
+
+        public void ApplyTheme(Palette p)
+        {
+            BackColor = p.ToastBack;
+            text.ForeColor = p.ToastText;
+            close.ForeColor = p.ToastMuted;
         }
 
         public void Show(string message, string revealPath)
@@ -129,9 +136,10 @@ namespace Workbench
             timer.Stop();
             timer.Interval = revealPath != null ? 8000 : 60000;
             timer.Start();
+            Visible = true;  // before measuring: a hidden notice reports its link as hidden too
             Reposition();
-            Visible = true;
             BringToFront();
+            Invalidate(true);
         }
 
         public void Reposition()
@@ -200,6 +208,80 @@ namespace Workbench
             }
         }
 
+        /// A notice with OK.
+        public static void Tell(IWin32Window owner, string caption, string text, MessageBoxIcon icon = MessageBoxIcon.None) =>
+            Message(owner, caption, text, icon, "OK", null);
+
+        /// A question: true for `yes` (the default button).
+        public static bool Confirm(IWin32Window owner, string caption, string text, MessageBoxIcon icon = MessageBoxIcon.None,
+                                   string yes = "OK", string no = "Cancel") =>
+            Message(owner, caption, text, icon, yes, no);
+
+        /// Whether a window is a Tell or Confirm message, which needn't be closed before quitting.
+        public static bool IsMessage(Form f) => f is DialogForm d && d.IsMessage;
+
+        // Windows' own message boxes are always light. Like them, this one copies its text with Ctrl+C.
+        private static bool Message(IWin32Window owner, string caption, string text, MessageBoxIcon icon, string yes, string no)
+        {
+            if (owner is Control c && (c.IsDisposed || !c.Visible)) owner = null;
+            bool minimized = ((owner as Control)?.TopLevelControl as Form)?.WindowState == FormWindowState.Minimized;
+            using (var f = new DialogForm(caption) { IsMessage = true, AccessibleRole = AccessibleRole.Dialog })
+            {
+                if (minimized) f.StartPosition = FormStartPosition.CenterScreen;
+                if (owner == null) { f.StartPosition = FormStartPosition.CenterScreen; f.ShowInTaskbar = true; }
+                float k = f.DeviceDpi / 96f;
+                var body = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false };
+                Icon glyph = null;
+                var sound = System.Media.SystemSounds.Beep;
+                switch (icon)
+                {
+                    case MessageBoxIcon.Error: glyph = SystemIcons.Error; sound = System.Media.SystemSounds.Hand; break;
+                    case MessageBoxIcon.Warning: glyph = SystemIcons.Warning; sound = System.Media.SystemSounds.Exclamation; break;
+                    case MessageBoxIcon.Information: glyph = SystemIcons.Information; sound = System.Media.SystemSounds.Asterisk; break;
+                }
+                using (var picture = glyph?.ToBitmap())
+                {
+                    if (picture != null)
+                        body.Controls.Add(new PictureBox
+                        {
+                            Image = picture, SizeMode = PictureBoxSizeMode.Zoom,
+                            Size = new Size((int)(32 * k), (int)(32 * k)), Margin = new Padding(0, 0, (int)(12 * k), 0),
+                        });
+                    body.Controls.Add(MessageText(text ?? "", f.Font, (int)(420 * k), Screen.FromPoint(Cursor.Position).WorkingArea.Height / 2));
+
+                    var ok = new Button { Text = yes, AutoSize = true, DialogResult = DialogResult.OK };
+                    var cancel = no == null ? null : new Button { Text = no, AutoSize = true, DialogResult = DialogResult.Cancel };
+                    f.Build(new Control[] { body }, cancel == null ? new[] { ok } : new[] { ok, cancel });
+                    f.AcceptButton = ok;
+                    f.CancelButton = cancel ?? ok;
+                    f.ActiveControl = ok;
+                    f.AccessibleDescription = text;
+                    f.KeyPreview = true;
+                    f.KeyDown += (s, e) =>
+                    {
+                        if (e.KeyData != (Keys.Control | Keys.C) || f.ActiveControl is TextBox || string.IsNullOrEmpty(text)) return;
+                        try { Clipboard.SetText(text); } catch (System.Runtime.InteropServices.ExternalException) { }  // in use elsewhere
+                    };
+                    sound.Play();
+                    return f.ShowDialog(owner) == DialogResult.OK;
+                }
+            }
+        }
+
+        // A label, or a scrolling box for text that's too tall or has words too wide to wrap.
+        private static Control MessageText(string text, Font font, int width, int maxHeight)
+        {
+            const TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+            var size = TextRenderer.MeasureText(text, font, new Size(width, 0), flags);
+            if (size.Height <= maxHeight && size.Width <= width)
+                return new Label { Text = text, AutoSize = true, UseMnemonic = false, MaximumSize = new Size(width, 0) };
+            return new TextBox
+            {
+                Text = text.Replace("\r\n", "\n").Replace("\n", "\r\n"), Multiline = true, ReadOnly = true, TabStop = false,
+                ScrollBars = ScrollBars.Vertical, Size = new Size(width, Math.Min(maxHeight, size.Height + font.Height * 3)),
+            };
+        }
+
         /// window.prompt(); a prompt that mentions "password" hides what you type. null = Cancel.
         public static string Prompt(IWin32Window owner, string caption, string message, string defaultText, bool secret)
         {
@@ -225,8 +307,10 @@ namespace Workbench
             using (var f = new PrintForm(path)) f.ShowDialog(owner);
         }
 
-        private sealed class DialogForm : Form
+        private sealed class DialogForm : ThemedForm
         {
+            public bool IsMessage;
+
             public DialogForm(string caption)
             {
                 Text = caption;
@@ -271,7 +355,7 @@ namespace Workbench
         }
 
         /// The PDF in WebView2's viewer; the browser's print dialog opens once it's shown.
-        private sealed class PrintForm : Form
+        private sealed class PrintForm : ThemedForm
         {
             private readonly string path;
             private readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
@@ -327,7 +411,7 @@ namespace Workbench
                 catch (Exception e)
                 {
                     if (IsDisposed) return;
-                    MessageBox.Show(this, $"Can't print “{Path.GetFileName(path)}”: {e.Message}", "Workbench");
+                    Tell(this, "Workbench", $"Can't print “{Path.GetFileName(path)}”: {e.Message}");
                     Close();
                 }
             }

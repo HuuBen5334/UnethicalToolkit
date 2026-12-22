@@ -158,6 +158,40 @@ namespace Workbench
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+        public const int DWMWA_USE_IMMERSIVE_DARK_MODE_1903 = 19, DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_CAPTION_COLOR = 35;
+        public const int DWMWA_COLOR_DEFAULT = -1;
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+
+        private const int GWL_EXSTYLE = -20, WS_EX_STATICEDGE = 0x20000;
+        private const uint SWP_REFRESH_FRAME = 0x1 | 0x2 | 0x4 | 0x10 | 0x20;  // NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr hWnd, int index);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        /// Takes the thin sunken frame off a window.
+        public static void RemoveStaticEdge(IntPtr hWnd)
+        {
+            SetWindowLong(hWnd, GWL_EXSTYLE, GetWindowLong(hWnd, GWL_EXSTYLE) & ~WS_EX_STATICEDGE);
+            SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, SWP_REFRESH_FRAME);
+        }
+
+        // INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW | FRAME
+        public const uint RDW_WHOLE_WINDOW_NOW = 0x1 | 0x4 | 0x80 | 0x100 | 0x400;
+
+        [DllImport("user32.dll")]
+        public static extern bool RedrawWindow(IntPtr hWnd, IntPtr rect, IntPtr region, uint flags);
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        public static extern int SetWindowTheme(IntPtr hWnd, string subAppName, string subIdList);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);
 

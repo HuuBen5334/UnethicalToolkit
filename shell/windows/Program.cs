@@ -59,7 +59,7 @@ namespace Workbench
             Application.ThreadException += (s, e) =>
             {
                 AppLog.Write("Unhandled: " + e.Exception);
-                MessageBox.Show(form, e.Exception.Message, "Workbench", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialogs.Tell(form, "Workbench", e.Exception.Message, MessageBoxIcon.Error);
             };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => AppLog.Write("Fatal: " + e.ExceptionObject);
             System.Net.ServicePointManager.DefaultConnectionLimit = 16;
@@ -67,6 +67,7 @@ namespace Workbench
             if (!HasWebView2()) return 2;
 
             form = new MainForm(files);
+            Theme.Follow();
             var cts = new CancellationTokenSource();
             form.HandleCreated += (s, e) =>
                 new Thread(() => Listen(cts.Token)) { IsBackground = true, Name = "Workbench pipe" }.Start();
@@ -84,10 +85,10 @@ namespace Workbench
             catch (WebView2RuntimeNotFoundException) { }
             catch (Exception e) { AppLog.Write("WebView2 check: " + e.Message); return true; }  // let it try
             const string url = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
-            if (MessageBox.Show(
+            if (Dialogs.Confirm(null, "Workbench",
                     "Workbench needs the Microsoft Edge WebView2 Runtime, which isn't installed.\n\n" +
                     "Download it from Microsoft now? Start Workbench again once it's installed.",
-                    "Workbench", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                    MessageBoxIcon.Warning, "Yes", "No"))
                 Shell.Open(url);
             return false;
         }
