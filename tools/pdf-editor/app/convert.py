@@ -10,6 +10,7 @@ import secrets
 from collections import Counter
 from pathlib import Path
 
+import pikepdf
 import pymupdf
 
 from . import textlayer
@@ -27,11 +28,6 @@ PERM_BITS = {
     "forms": pymupdf.PDF_PERM_FORM,
 }
 
-
-def perms_to_allow(perms: int) -> dict:
-    return {"print": bool(perms & pymupdf.PDF_PERM_PRINT), "copy": bool(perms & pymupdf.PDF_PERM_COPY),
-            "modify": bool(perms & pymupdf.PDF_PERM_MODIFY), "annotate": bool(perms & pymupdf.PDF_PERM_ANNOTATE),
-            "forms": bool(perms & pymupdf.PDF_PERM_FORM)}
 
 
 def allow_to_perms(allow: dict) -> int:
@@ -56,17 +52,11 @@ def prepare_open(src: str, ddir: str, password: str | None, name: str) -> dict:
     fast_copy(src, orig)
     disk = {**disk_id(orig), "mtime_ns": mtime}
     doc, auth = open_pdf(orig, password, name)
-    encrypted = bool(doc.is_encrypted or doc.needs_pass or (doc.metadata or {}).get("encryption"))
+    # not doc.needs_pass: reading it after authenticate() drops the key, and the pages come out blank
+    encrypted = bool(auth or (doc.metadata or {}).get("encryption"))
     inherited = None
     if encrypted:
-        perms = doc.permissions
-        if auth & 2 or auth & 4:
-            user_pw = password or ""      # opened with the user password, or owner == user
-            owner_pw = password if auth & 4 else secrets.token_urlsafe(24)
-        else:
-            user_pw, owner_pw = "", secrets.token_urlsafe(24)
-        inherited = {"user_password": user_pw, "owner_password": owner_pw,
-                     "allow": perms_to_allow(perms), "inherited": True}
+        inherited = {"password": password if auth else "", "inherited": True}
         save_version(doc, v1)
         doc.close()
         doc = pymupdf.open(v1)
@@ -92,11 +82,23 @@ def info_of(path: str) -> dict:
         return doc_info(doc)
 
 
-def save_rewrite(src: str, dst: str, security: dict | None) -> None:
-    """Full clean rewrite for Save (dedupe objects, compress, object streams),
-    with AES-256 encryption when security is set."""
+def save_rewrite(src: str, dst: str, security: dict | None, orig: str | None = None) -> None:
+    """Full clean rewrite for Save (dedupe objects, compress, object streams), with
+    AES-256 encryption when security is set, or `orig`'s own when it's inherited: only
+    one of its passwords is known, and copying its encryption keeps them all."""
     doc = pymupdf.open(src)
     kw = {"garbage": 3, "deflate": True, "use_objstms": 1}
+    if security and security.get("inherited"):
+        plain = Path(src).with_suffix(f".{secrets.token_hex(4)}.part")
+        try:
+            doc.save(plain, encryption=pymupdf.PDF_ENCRYPT_NONE, **kw)
+            doc.close()
+            password = security.get("password", security.get("user_password") or "")
+            pikepdf.Job(["pikepdf", os.fspath(plain), dst, f"--copy-encryption={orig}",
+                         f"--encryption-file-password={password}"]).run()
+        finally:
+            plain.unlink(missing_ok=True)
+        return
     if security:
         kw.update(encryption=pymupdf.PDF_ENCRYPT_AES_256,
                   user_pw=security.get("user_password") or "",
@@ -345,16 +347,20 @@ def export(src: str, stem: str, fmt: str, pages, dpi, quality, out_dir, out_path
 
 # ---- search -----------------------------------------------------------------------------
 
-def search(src: str, q: str, regex: bool, case: bool, whole: bool, first: int = 0, last: int | None = None) -> dict:
-    """Matches on pages first..last-1 (0-based); the server splits big documents
-    into chunks and searches them in parallel."""
+def search(src: str, q: str, regex: bool, case: bool, whole: bool, wrap: bool = False,
+           first: int = 0, last: int | None = None) -> dict:
+    """Matches on pages first..last-1 (0-based), over line breaks too with `wrap`; the
+    server splits big documents into chunks and searches them in parallel."""
     rx = textlayer.compile_query(q, regex, case, whole)
     doc = pymupdf.open(src)
     matches = []
     for pno in range(first, min(last if last is not None else doc.page_count, doc.page_count)):
         page = doc[pno]
-        for m in textlayer.find_matches(page, rx, textlayer.MAX_MATCHES - len(matches)):
-            matches.append({"page": pno + 1, "text": m.m.group(0), "rects": [as_list(rect_to_pdf(page, m.rect))]})
+        left = textlayer.MAX_MATCHES - len(matches)
+        found = (textlayer.find_wrapped(page, rx, left) if wrap else
+                 [(m.m.group(0), [m]) for m in textlayer.find_matches(page, rx, left)])
+        for text, parts in found:
+            matches.append({"page": pno + 1, "text": text, "rects": [as_list(rect_to_pdf(page, m.rect)) for m in parts]})
         if len(matches) >= textlayer.MAX_MATCHES:
             break
     doc.close()

@@ -193,3 +193,48 @@ def test_redact_takes_the_popup(client, tmp_path):
     r = op(client, d, "redact", areas=[{"page": 1, "rect": [0, 0, 60, 60]}])
     data, subs = contents(r["doc"]["current_file"])
     assert SECRET not in data and NOTE.encode() not in data and subs == []
+
+
+def r_thread(pdf):
+    """A highlight, a reply to it, a reply to that reply (each with a popup), and a note of its own."""
+    top = annot(pdf, "Highlight", QuadPoints=[10, 30, 30, 30, 10, 10, 30, 10], Contents=String(NOTE))
+    reply = annot(pdf, "Text", IRT=top, Contents=String(NOTE))
+    nested = annot(pdf, "Text", IRT=reply, Contents=String(NOTE))
+    for an in (top, reply, nested):
+        annot(pdf, "Popup", Parent=an)
+    annot(pdf, "Square", Contents=String("mine")).Rect = Array([300, 300, 340, 340])
+
+
+@pytest.mark.parametrize("types, removed, left", [(None, 4, []), (["Highlight"], 3, ["/Square"]),
+                                                  (["Highlight", "Text"], 3, ["/Square"]),
+                                                  (["Square"], 1, ["/Highlight", "/Text", "/Text"] + ["/Popup"] * 3)])
+def test_remove_annotations_with_replies(client, tmp_path, types, removed, left):
+    d = open_doc(client, make(tmp_path / "t.pdf", r_thread))
+    r = op(client, d, "remove_annotations", **({"types": types} if types else {}))
+    assert r["result"] == {"removed": removed}
+    data, subs = contents(r["doc"]["current_file"])
+    assert subs == left and (NOTE.encode() in data) == ("/Highlight" in left)
+
+
+def test_redact_takes_the_replies(client, tmp_path):
+    def build(pdf):
+        r_thread(pdf)
+        pdf.pages[0].obj.Annots[2].Rect = Array([500, 500, 520, 520])      # a reply shown elsewhere
+    d = open_doc(client, make(tmp_path / "rr.pdf", build))
+    r = op(client, d, "redact", areas=[{"page": 1, "rect": [0, 0, 60, 60]}])
+    data, subs = contents(r["doc"]["current_file"])
+    assert NOTE.encode() not in data and subs == ["/Square"]
+
+
+def r_junk(pdf):
+    an = annot(pdf, "Text", Contents=String("mine"))
+    pdf.pages[0].obj.Annots = Array([None, 7, Name.X, an, pdf.make_indirect(Array([]))])
+
+
+@pytest.mark.parametrize("annotations, left", [(False, ["/Text"]), (True, [])])
+def test_sanitize_skips_bad_annots(tmp_path, annotations, left):
+    path, out = make(tmp_path / "j.pdf", r_junk), tmp_path / "out.pdf"
+    res, _ = ops.op_sanitize(str(path), str(out), {"annotations": annotations}, {})
+    assert res["removed"].get("annotations", 0) == int(annotations)
+    with pikepdf.open(out) as pdf:
+        assert [str(a.Subtype) for a in pdf.pages[0].obj.Annots] == left

@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
+from pathlib import Path
 
 import httpx
 import pytest
@@ -140,9 +141,9 @@ def test_status_answers_while_embedding(idx, docs, monkeypatch):
 
 def test_scoped_search_during_sync_stays_in_scope(idx, docs, monkeypatch):
     b, a = write(docs / "b.md", "bravo", 1), write(docs / "a.md", "alpha", 6)
+    idx.add_source(str(docs), "folder")
     for f in (b, a):
         idx.index_file(f)
-    idx.add_source(str(docs), "folder")
     write(docs / "a.md", "alpha", 1)
     write(docs / "b.md", "bravo", 5)
     write(docs / "c.md", "charlie", 1)
@@ -170,7 +171,7 @@ def test_embed_failure_is_retried(idx, docs, monkeypatch, make_error, again):
     with monkeypatch.context() as m:
         fail_with(m, make_error)
         error = idx.index_file(path)["error"]
-    assert idx.stats()["failed"] == [{"path": path, "error": error}]
+    assert idx.stats()["failed"] == [{"path": path, "error": error, "ai_unavailable": True}]
     idx.sync() if again == "sync" else idx.index_file(path)
     assert idx.file_info(path) == {"path": path, "chunks": 2, "error": None}
     assert idx.search("words")
@@ -191,7 +192,7 @@ def test_unreadable_files_stay_cached(db_path, docs, monkeypatch):
         failed = i.stats()["failed"]
         i.close()
     assert sorted(read) == ["broken.pdf", "empty.md"]
-    assert len(failed) == 2 and not any("local AI" in f["error"] for f in failed)
+    assert len(failed) == 2 and not any(f["ai_unavailable"] or "local AI" in f["error"] for f in failed)
 
 
 def test_failures_from_older_versions_are_retried(db_path, docs):
@@ -245,3 +246,207 @@ def test_a_file_that_always_times_out_goes_last(idx, docs, monkeypatch):
     idx.sync()
     idx.sync()
     assert idx.stats()["files"] == 3
+
+
+# ---- sources that change meanwhile --------------------------------------------------
+
+def during_embedding(monkeypatch, action) -> None:
+    """Runs action() while the first document is being embedded."""
+    todo = [action]
+
+    def embed(texts, kind):
+        if kind == "document" and todo:
+            todo.pop()()
+        return fake_embed(texts, kind)
+    monkeypatch.setattr(ollama, "embed", embed)
+
+
+def during_scan(monkeypatch, action) -> list:
+    """Runs action() when a folder has been listed, before the result is used.
+    Returns [action] until then."""
+    todo, real = [action], index_mod.find_files
+
+    def find_files(*args):
+        found = real(*args)
+        if todo:
+            todo.pop()()
+        return found
+    monkeypatch.setattr(index_mod, "find_files", find_files)
+    return todo
+
+
+def run_background_syncs(start) -> None:
+    before = set(threading.enumerate())
+    start()
+    for t in set(threading.enumerate()) - before:
+        t.join(10)
+        assert not t.is_alive()
+
+
+@pytest.mark.parametrize("how", ["sync", "attach"])
+def test_a_source_removed_while_embedding_stays_removed(idx, docs, monkeypatch, how):
+    path = write(docs / "a.md", "secret", 2)
+    idx.add_source(path, "file")
+
+    def remove():
+        idx.remove_source(path)
+        idx.prune()
+    during_embedding(monkeypatch, remove)
+    idx.sync() if how == "sync" else idx.index_file(path)
+    assert not idx.has_file(path) and idx.search("secret") == []
+
+
+@pytest.mark.parametrize("folder, kept", [("sub", True), ("node_modules", False), (".hidden", False)])
+def test_a_removed_file_can_still_be_in_a_folder_source(idx, docs, monkeypatch, folder, kept):
+    (docs / folder).mkdir()
+    path = write(docs / folder / "a.md", "words", 2)
+    idx.add_source(str(docs), "folder")
+    idx.add_source(path, "file")
+    during_embedding(monkeypatch, lambda: idx.remove_source(path))
+    idx.index_file(path)
+    assert idx.has_file(path) is kept
+
+
+def test_a_file_without_a_source_is_not_indexed(idx, docs):
+    path = write(docs / "a.md", "words", 2)
+    assert idx.index_file(path) is None and idx.search("words") == []
+
+
+@pytest.mark.parametrize("how", ["sync", "prune"])
+@pytest.mark.parametrize("known", [False, True], ids=["new", "known"])
+def test_a_file_attached_during_a_scan_stays(idx, docs, tmp_path, monkeypatch, how, known):
+    other = tmp_path / "other"
+    other.mkdir()
+    path = write(other / "b.md", "bravo", 2)
+    idx.add_source(str(docs), "folder")
+    if known:                           # its folder is swapped for the file itself
+        idx.add_source(str(other), "folder")
+        idx.index_file(path)
+        idx.remove_source(str(other))
+
+    def attach():
+        idx.add_source(path, "file")
+        assert idx.index_file(path)["chunks"] == 2
+    todo = during_scan(monkeypatch, attach)
+    getattr(idx, how)()
+    if todo:                            # prune() doesn't have to scan
+        attach()
+    assert idx.file_info(path) == {"path": path, "chunks": 2, "error": None}
+
+
+def test_a_folder_added_during_a_sync_is_indexed_after_it(idx, docs, tmp_path, monkeypatch):
+    write(docs / "a.md", "alpha", 1)
+    other = tmp_path / "other"
+    other.mkdir()
+    path = write(other / "b.md", "bravo", 1)
+    idx.add_source(str(docs), "folder")
+    started = []
+
+    def add():
+        idx.add_source(str(other), "folder")
+        started.append(idx.sync_in_background())
+    during_embedding(monkeypatch, add)
+    run_background_syncs(idx.sync_in_background)
+    assert started == [False]
+    assert idx.has_file(path) and idx.progress["state"] == "idle"
+
+
+def test_one_sync_at_a_time(idx, monkeypatch):
+    go, lock, running, most, runs = threading.Event(), threading.Lock(), [], [], []
+
+    def sync():
+        with lock:
+            running.append(1)
+            most.append(len(running))
+            runs.append(1)
+        go.wait(10)
+        with lock:
+            running.pop()
+    monkeypatch.setattr(idx, "sync", sync)
+    started = []
+
+    def ask_three_times():
+        started.extend(idx.sync_in_background() for _ in range(3))
+        go.set()
+    run_background_syncs(ask_three_times)
+    assert started == [True, False, False]
+    assert max(most) == 1 and len(runs) == 2        # the later requests share one more run
+
+
+# ---- deleted or out of reach --------------------------------------------------------
+
+def unplug(monkeypatch, docs) -> None:
+    docs.rename(docs.with_name("unplugged"))
+    monkeypatch.setattr(index_mod, "volume", lambda path: docs.with_name("no drive"), raising=False)
+
+
+@pytest.mark.parametrize("kind", ["folder", "file"])
+def test_files_on_an_unavailable_drive_stay_indexed(idx, docs, monkeypatch, kind):
+    path = write(docs / "a.md", "words", 2)
+    idx.add_source(str(docs) if kind == "folder" else path, kind)
+    idx.sync()
+    with monkeypatch.context() as m:
+        unplug(m, docs)
+        idx.sync()
+        idx.prune()
+        assert idx.file_info(path)["chunks"] == 2 and idx.search("words")
+        docs.with_name("unplugged").rename(docs)
+    tried = fail_with(monkeypatch, lambda: AssertionError("embedded again"))
+    idx.sync()
+    assert tried == [] and idx.stats() == {"files": 1, "chunks": 2, "failed": []}
+
+
+def test_a_source_on_an_unavailable_drive_can_be_removed(idx, docs, monkeypatch):
+    path = write(docs / "a.md", "words", 2)
+    idx.add_source(str(docs), "folder")
+    idx.sync()
+    unplug(monkeypatch, docs)
+    idx.remove_source(str(docs))
+    idx.prune()
+    assert not idx.has_file(path)
+
+
+@pytest.mark.parametrize("what", ["file", "subfolder", "source"])
+def test_deleted_files_are_dropped(idx, docs, what):
+    (docs / "sub").mkdir()
+    path = write(docs / "sub" / "a.md", "words", 2)
+    idx.add_source(str(docs), "folder")
+    idx.sync()
+    os.unlink(path)
+    if what != "file":
+        (docs / "sub").rmdir()
+    if what == "source":
+        docs.rmdir()
+    idx.sync()
+    assert idx.stats()["files"] == 0
+
+
+def test_files_in_a_folder_that_cannot_be_listed_stay_indexed(idx, docs, monkeypatch):
+    sub = docs / "sub"
+    sub.mkdir()
+    kept, deleted = write(sub / "a.md", "words", 2), write(docs / "b.md", "bravo", 1)
+    idx.add_source(str(docs), "folder")
+    idx.sync()
+    os.unlink(deleted)
+    real = os.scandir
+
+    def scandir(path="."):
+        if str(path) == str(sub):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+    monkeypatch.setattr(os, "scandir", scandir)
+    idx.sync()
+    assert idx.has_file(kept) and not idx.has_file(deleted)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters")
+def test_a_missing_drive_is_not_a_deleted_folder(docs):
+    free = next(d for d in "QRSTUVWXYZ" if not os.path.exists(f"{d}:\\"))
+    assert not index_mod.deleted(f"{free}:\\docs") and not index_mod.deleted(f"{free}:\\")
+    assert index_mod.deleted(str(docs / "gone")) and not index_mod.deleted(str(docs))
+
+
+def test_a_volume_on_a_mac_is_not_the_whole_disk(monkeypatch):
+    monkeypatch.setattr(index_mod.sysutil, "IS_MAC", True)
+    assert index_mod.volume("/Volumes/USB/docs/a.md") == Path("/Volumes/USB")
+    assert index_mod.volume("/Users/u/docs") == Path("/")

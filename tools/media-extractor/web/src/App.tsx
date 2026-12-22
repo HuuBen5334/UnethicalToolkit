@@ -10,6 +10,7 @@ import { sendToConverter } from "./lib/converter";
 import { workbench } from "./lib/workbench";
 
 const POLL_MS = 1000;
+const LOAD_RETRY_MS = 5000;
 const isActive = (j: Job) => j.status === "queued" || j.status === "processing";
 
 // Workbench delivers dropped / "Open With" files once a page registers, so
@@ -24,21 +25,29 @@ export default function App() {
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
 
-  // Load the download history (kept in SQLite by the local server) once.
+  // Load the download history (kept in SQLite by the local server) once; retry until it works.
   useEffect(() => {
-    let cancelled = false;
-    api
-      .listDownloads()
-      .then((list) => {
-        if (cancelled) return;
-        setJobs(list.downloads);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function load() {
+      try {
+        const { downloads } = await api.listDownloads();
+        if (stopped) return;
+        // Keep downloads added while the list was loading.
+        setJobs((prev) => [...prev.filter((j) => !downloads.some((d) => d.id === j.id)), ...downloads]);
         setLoadError(null);
-      })
-      .catch((err) => {
-        if (!cancelled) setLoadError((err as Error).message);
-      });
+      } catch (err) {
+        if (stopped) return;
+        setLoadError((err as Error).message);
+        timer = setTimeout(load, LOAD_RETRY_MS);
+      }
+    }
+
+    load();
     return () => {
-      cancelled = true;
+      stopped = true;
+      clearTimeout(timer);
     };
   }, []);
 
@@ -104,13 +113,12 @@ export default function App() {
                 </h2>
                 <p className="text-s text-ink-3">Files are kept for a day</p>
               </div>
-              {loadError ? (
+              {loadError && (
                 <p role="alert" className="text-danger">
                   Couldn't load your downloads: {loadError}
                 </p>
-              ) : (
-                <JobList jobs={jobs} />
               )}
+              {(!loadError || jobs.length > 0) && <JobList jobs={jobs} />}
             </section>
           </div>
         </main>

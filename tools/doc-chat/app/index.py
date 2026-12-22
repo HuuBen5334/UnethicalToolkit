@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 from collections.abc import Iterator
@@ -20,8 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ollama
-from .extract import SUPPORTED, extract_chunks, find_files
+from . import ollama, sysutil
+from .extract import SUPPORTED, extract_chunks, find_files, looks_at
 
 log = logging.getLogger("doc-chat")
 
@@ -36,6 +37,30 @@ def folder_bounds(folder: str, sep: str = os.sep) -> tuple[str, str]:
     the separator sorts right past every path that starts with folder + sep."""
     lo = folder.rstrip(sep) + sep
     return lo, lo[:-1] + chr(ord(sep) + 1)
+
+
+def covered(sources: list[dict], path: str) -> bool:
+    return any(looks_at(Path(s["path"]), Path(path)) if s["kind"] == "folder" else s["path"] == path
+               for s in sources)
+
+
+def volume(path: str) -> Path:
+    """The drive, network share or (macOS) mounted volume that a path is on."""
+    p = Path(path)
+    if sysutil.IS_MAC and p.parts[1:2] == ("Volumes",):
+        return Path(*p.parts[:3])
+    return Path(p.anchor)
+
+
+def deleted(path: str) -> bool:
+    """Really gone, not just out of reach: the path isn't there, but its volume is."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return os.path.isdir(volume(path))
+    except OSError:
+        pass
+    return False
 
 
 class Database:
@@ -74,6 +99,8 @@ class Index:
         self._db = Database(db_path)
         self._file_lock = threading.Lock()    # one file indexed at a time
         self._load_lock = threading.Lock()    # the newest vectors are stored last
+        self._sync_lock = threading.Lock()    # guards the two flags below
+        self._syncing = self._sync_again = False
         with self._db.write() as db:
             db.executescript(
                 """
@@ -138,26 +165,33 @@ class Index:
                 self._save_sources(db, [s for s in sources if s["path"] != path])
             return gone
 
-    def _wanted_files(self) -> dict[str, os.stat_result]:
-        out: dict[str, os.stat_result] = {}
-        for s in self.sources:
+    @staticmethod
+    def _scan(sources: list[dict]) -> tuple[dict[str, os.stat_result], set[str]]:
+        """The files in these sources, and the folders and files that are out of reach."""
+        found: dict[str, os.stat_result] = {}
+        unreachable: set[str] = set()
+
+        def failed(e: OSError) -> None:
+            if not deleted(str(e.filename)):
+                unreachable.add(str(e.filename))
+        for s in sources:
             p = Path(s["path"])
-            try:
-                if s["kind"] == "folder" and p.is_dir():
-                    for f in find_files(p):
-                        out[str(f)] = f.stat()
-                elif s["kind"] == "file" and p.is_file() and p.suffix.lower() in SUPPORTED:
-                    out[str(p)] = p.stat()
-            except OSError:
-                pass
-        return out
+            for f in find_files(p, failed) if s["kind"] == "folder" else [p]:
+                try:
+                    st = f.stat()
+                except OSError as e:
+                    failed(e)
+                    continue
+                if stat.S_ISREG(st.st_mode) and f.suffix.lower() in SUPPORTED:
+                    found[str(f)] = st
+        return found, unreachable
 
     def prune(self) -> None:
-        """Drop indexed files that no source covers any more (fast, no re-reading)."""
-        wanted = set(self._wanted_files())
+        """Drop indexed files that no source covers any more (fast, doesn't look at the disk)."""
         with self._db.write() as db:
+            sources = self._sources(db)
             for (p,) in db.execute("select path from files").fetchall():
-                if p not in wanted:
+                if not covered(sources, p):
                     self._remove(db, p)
         self._load_matrix()
 
@@ -185,7 +219,7 @@ class Index:
                 "select count(*), coalesce(sum(n_chunks),0) from files where error is null"
             ).fetchone()
             failed = [
-                {"path": p, "error": e}
+                {"path": p, "error": e, "ai_unavailable": e == AI_UNAVAILABLE}
                 for p, e in db.execute("select path, error from files where error is not null")
             ]
         return {"files": files, "chunks": chunks, "failed": failed}
@@ -222,7 +256,7 @@ class Index:
         db.execute("delete from files where path=?", (path,))
 
     def index_file(self, path: str) -> dict | None:
-        """(Re)index one file if it changed. Returns its file_info."""
+        """(Re)index one file if it changed and a source covers it. Returns its file_info."""
         if self._index_file(path) != "unchanged":
             self._load_matrix()
         return self.file_info(path)
@@ -234,7 +268,8 @@ class Index:
             stamp = (st.st_mtime, st.st_size)
             with self._db.read() as db:
                 row = db.execute("select mtime, size from files where path=?", (path,)).fetchone()
-            if row == stamp:
+                wanted = covered(self._sources(db), path)
+            if row == stamp or not wanted:
                 return "unchanged"
             result, embs = "done", []
             try:
@@ -253,6 +288,8 @@ class Index:
                     result = "unavailable"
             with self._db.write() as db:
                 self._remove(db, path)
+                if not covered(self._sources(db), path):    # removed meanwhile
+                    return result
                 for c, e in zip(chunks, embs):
                     v = np.asarray(e, dtype=np.float32)
                     v /= np.linalg.norm(v) or 1.0
@@ -268,11 +305,21 @@ class Index:
         """Bring the index up to date with all sources (only changed files are redone)."""
         self.progress = {"state": "scanning", "done": 0, "total": 0}
         try:
-            wanted = self._wanted_files()
-            with self._db.write() as db:
+            with self._db.read() as db:
+                sources = self._sources(db)
                 known = {p: (m, s) for p, m, s in db.execute("select path, mtime, size from files")}
-                for p in set(known) - set(wanted):
-                    self._remove(db, p)
+            wanted, unreachable = self._scan(sources)
+
+            def missing(p: str, stamp: tuple) -> bool:
+                """The scan would have found it: indexed before, in reach, not from a newer source."""
+                return (p not in wanted and known.get(p) == stamp and not covered(added, p)
+                        and unreachable.isdisjoint({p, *map(str, Path(p).parents)}))
+            with self._db.write() as db:
+                current = self._sources(db)
+                added = [s for s in current if s not in sources]
+                for p, m, s in db.execute("select path, mtime, size from files").fetchall():
+                    if not covered(current, p) or missing(p, (m, s)):
+                        self._remove(db, p)
             self._load_matrix()
             todo = [p for p, st in wanted.items() if known.get(p) != (st.st_mtime, st.st_size)]
             todo.sort(key=lambda p: known.get(p) == (None, None))   # earlier failures last
@@ -295,10 +342,22 @@ class Index:
             self.progress = {"state": "error", "error": str(e)}
 
     def sync_in_background(self) -> bool:
-        if self.progress.get("state") in ("scanning", "indexing"):
-            return False
-        threading.Thread(target=self.sync, daemon=True).start()
-        return True
+        """Start a sync, or have the running one followed by one more. Returns whether it started."""
+        with self._sync_lock:
+            if self._syncing:
+                self._sync_again = True
+                return False
+            threading.Thread(target=self._sync_until_done, daemon=True).start()
+            self._syncing = True
+            return True
+
+    def _sync_until_done(self) -> None:
+        while True:
+            self.sync()
+            with self._sync_lock:
+                self._syncing, self._sync_again = self._sync_again, False
+                if not self._syncing:
+                    return
 
     # ---- search ---------------------------------------------------------
     @staticmethod

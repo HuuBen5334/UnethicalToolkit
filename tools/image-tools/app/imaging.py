@@ -53,6 +53,8 @@ SAME = {"JPEG": "jpg", "MPO": "jpg", "PNG": "png", "WEBP": "webp", "GIF": "gif",
 
 MAX_SIDE = 20000
 
+# Description, maker, model, software, date, artist, copyright.
+TIFF_EXIF = {0x010E, 0x010F, 0x0110, 0x0131, 0x0132, 0x013B, 0x8298}
 # What survives strip_metadata: only what the pixels, colours and animation need.
 KEEP_INFO = {"transparency", "background", "icc_profile", "nclx_profile", "content_light_level",
              "mastering_display_colour_volume", "ambient_viewing_environment", "nominal_diffuse_white_luminance",
@@ -256,6 +258,20 @@ def _strip(im: Image.Image) -> Image.Image:
     return out
 
 
+def _exif(src: Image.Image, im: Image.Image) -> Image.Exif:
+    """EXIF to keep. A TIFF's is in its own directory, among tags about its pixels, and copies lose it."""
+    if src.format != "TIFF":
+        return im.getexif()                 # exif_transpose already cleared the orientation
+    src.seek(0)
+    full, out = src.getexif(), Image.Exif()
+    for tag in TIFF_EXIF & set(full):
+        out[tag] = full[tag]
+    for ifd in (0x8769, 0x8825):
+        if values := full.get_ifd(ifd):
+            out[ifd] = dict(values)
+    return out
+
+
 def _metadata(src: Image.Image, im: Image.Image, o: Options, fmt: str) -> dict:
     """Keyword arguments for save(): colour profile always; EXIF unless stripped."""
     kw: dict = {}
@@ -264,9 +280,11 @@ def _metadata(src: Image.Image, im: Image.Image, o: Options, fmt: str) -> dict:
         kw["icc_profile"] = icc
     if not o.strip_metadata and fmt in ("jpg", "png", "webp", "tiff", "heic", "avif"):
         try:
-            exif = im.getexif()          # exif_transpose already cleared the orientation
+            exif = _exif(src, im)
             if len(exif):
                 kw["exif"] = exif.tobytes()
+                if fmt == "tiff" and {0x8769, 0x8825} & set(exif):
+                    kw["compression"] = "raw"    # libtiff can't write the camera and GPS blocks
         except Exception:
             pass
     return kw
@@ -295,7 +313,7 @@ def _encode(im: Image.Image, fmt: str, o: Options, meta: dict, quality: int, fra
         if im.mode not in ("P", "L"):
             im = _quantize(im, o.png_colors or 256)
     elif fmt == "tiff":
-        kw.update(compression="tiff_lzw")
+        kw.setdefault("compression", "tiff_lzw")
     buf = io.BytesIO()
     if frames:
         rest = [_frame_for(f, fmt, o) for f in frames[1:]]

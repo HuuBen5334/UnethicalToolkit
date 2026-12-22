@@ -62,7 +62,8 @@ FileInfo = {
   "format": str,                                     // container, e.g. "mov,mp4,m4a"
   "video": {"codec": str, "width": int, "height": int, "fps": float, "bitrate": int|null, "hdr": bool} | null,
   "audio": {"codec": str, "channels": int, "sample_rate": int, "bitrate": int|null} | null,
-  "error": str | null
+  "error": str | null,
+  "error_code": str | null                          // "ffmpeg_not_ready": probe it again once ffmpeg is ready
 }
 ```
 Media extensions: mp4 m4v mov mkv webm avi wmv flv mpg mpeg ts m2ts mts 3gp ogv gif

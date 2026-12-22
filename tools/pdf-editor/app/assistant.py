@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import secrets
 import threading
@@ -17,7 +18,6 @@ import time
 from collections import Counter
 from pathlib import Path
 
-import pymupdf
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from . import ollama
 from .errors import ApiError
+from .workspace import same_file_key
 
 WHOLE_DOC_CHARS = 24_000      # PDFs with less text than this are read in full
 CHUNK_CHARS = 1_200
@@ -53,6 +54,7 @@ class ChatStore:
     def __init__(self, root: Path):
         self.root = root
         self.lock = threading.Lock()
+        self.deleted: set[str] = set()      # an answer still being written must not bring its chat back
 
     def _file(self, cid: str) -> Path:
         if not _ID.match(cid or ""):
@@ -69,13 +71,17 @@ class ChatStore:
         with self.lock:
             self.root.mkdir(parents=True, exist_ok=True)
             f = self._file(chat["id"])
+            if chat["id"] in self.deleted:
+                return
             tmp = f.with_suffix(".part")
             tmp.write_text(json.dumps(chat, ensure_ascii=False), "utf-8")
             tmp.replace(f)
             self._prune()
 
     def delete(self, cid: str) -> None:
-        self._file(cid).unlink(missing_ok=True)
+        with self.lock:
+            self._file(cid).unlink(missing_ok=True)
+            self.deleted.add(cid)
 
     def list(self) -> list[dict]:
         out = []
@@ -99,7 +105,8 @@ class ChatStore:
 class DocText:
     """Page text and passage embeddings per PDF file version (cached)."""
 
-    def __init__(self):
+    def __init__(self, reader):
+        self.reader = reader
         self.lock = threading.Lock()
         self.cache: dict[tuple, dict] = {}
 
@@ -110,11 +117,10 @@ class DocText:
             if key in self.cache:
                 return self.cache[key]
         pages = []
-        with pymupdf.open(path) as doc:
-            for i, page in enumerate(doc, 1):
-                text = re.sub(r"[ \t]+", " ", page.get_text("text")).strip()
-                if text:
-                    pages.append((i, text))
+        for i, text in enumerate(self.reader.plain_text(os.fspath(path)), 1):
+            text = re.sub(r"[ \t]+", " ", text).strip()
+            if text:
+                pages.append((i, text))
         chunks = []
         for pno, text in pages:
             for start in range(0, len(text), CHUNK_CHARS):
@@ -173,6 +179,20 @@ def _keyword_order(chunks: list[dict], query: str) -> list[int]:
 
 # ---- API -----------------------------------------------------------------------------------
 
+class Answer(StreamingResponse):
+    """Closes its generator when the page stops reading, so what was answered so far is saved right away."""
+
+    def __init__(self, events, **kw):
+        super().__init__(events, **kw)
+        self.events = events
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.events.close()
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     chat_id: str | None = None
@@ -181,7 +201,7 @@ class AskIn(BaseModel):
 
 def register(app: FastAPI, ws, data_dir: Path) -> None:
     store = ChatStore(data_dir / "chats")
-    texts = DocText()
+    texts = DocText(ws.reader)
     ollama.manager.log_dir = data_dir / "logs"
 
     @app.get("/api/assistant/status")
@@ -217,12 +237,14 @@ def register(app: FastAPI, ws, data_dir: Path) -> None:
             c = store.get(body.chat_id)
         else:
             c = {"id": secrets.token_hex(6), "title": _title(body.question), "created": time.time(),
-                 "doc_name": None, "doc_path": None, "messages": []}
+                 "doc_id": body.doc_id, "doc_name": None, "doc_path": None, "messages": []}
         path = None
         if body.doc_id:
             doc = ws.get(body.doc_id)
+            if not _same_doc(c, doc):
+                raise ApiError(409, "That chat is about another document. Start a new chat for this one.", "other_doc")
             path = doc.current_file
-            c["doc_name"], c["doc_path"] = doc.name, doc.path
+            c["doc_id"], c["doc_name"], c["doc_path"] = doc.id, doc.name, doc.path
         passages = await run_in_threadpool(texts.passages, path, body.question) if path else []
         if path and not passages:
             raise ApiError(400, "This PDF has no text to read (it may be a scan). Run Convert ▸ OCR first.",
@@ -259,7 +281,14 @@ def register(app: FastAPI, ws, data_dir: Path) -> None:
                     store.put(c)
             yield json.dumps({"type": "done"}) + "\n"
 
-        return StreamingResponse(events(), media_type="application/x-ndjson")
+        return Answer(events(), media_type="application/x-ndjson")
+
+
+def _same_doc(chat: dict, doc) -> bool:
+    """Document ids change when a PDF is closed and opened again; its path doesn't."""
+    if chat.get("doc_id") == doc.id:
+        return True
+    return bool(chat.get("doc_path") and doc.path) and same_file_key(chat["doc_path"]) == same_file_key(doc.path)
 
 
 def _title(question: str) -> str:

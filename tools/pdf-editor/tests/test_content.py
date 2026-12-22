@@ -1,14 +1,16 @@
 """Content ops: text editing, redaction, stamping, annotations, document ops."""
 import io
 import os
+import re
 import sys
+from pathlib import Path
 
 import pikepdf
 import pymupdf
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from app import coords, deps
+from app import coords, deps, textlayer
 from conftest import ARIAL, cur_pdf, op, open_doc, png_bytes, text_pdf
 
 
@@ -339,3 +341,81 @@ def test_ocr_unavailable(monkeypatch, tmp_path):
     with pytest.raises(ApiError) as e:
         ops.op_ocr(str(tmp_path / "a.pdf"), str(tmp_path / "b.pdf"), {}, {})
     assert e.value.status == 501 and e.value.code == "ocr_unavailable"
+
+
+def _wrapped_doc(tmp_path):
+    return text_pdf(tmp_path / "w.pdf", [["The buyer is John", "Smith of Harbor Street.", "A confi-", "dential memo, code AB-",
+                                          "1234, ends here.", "Name: Ann", "Address: none"]], gap=15)
+
+
+@pytest.mark.parametrize("args, count, gone, kept", [
+    ({"query": "john smith"}, 1, ["John", "Smith"], ["buyer", "Harbor"]),
+    ({"query": "is John Smith of", "case": True, "whole": True}, 1, ["John", "Smith"], ["buyer", "Harbor"]),
+    ({"query": r"John Smith|\w+ here", "regex": True}, 2, ["John", "Smith", "ends"], ["buyer", "Harbor", "1234"]),
+    ({"query": "confidential"}, 1, ["confi", "dential"], ["memo"]),
+    ({"query": r"[A-Z]{2}-\d{4}", "regex": True}, 1, ["AB", "1234"], ["code", "ends"]),
+    ({"query": "Name:.*", "regex": True}, 1, ["Ann"], ["Address: none"]),
+    ({"query": "smith john"}, 0, [], ["John", "Smith"])])
+def test_redact_search_across_lines(client, tmp_path, args, count, gone, kept):
+    d = open_doc(client, _wrapped_doc(tmp_path))
+    flags = {k: int(args.get(k, False)) for k in ("regex", "case", "whole")}
+    found = client.get(f"/api/docs/{d['id']}/search", params={"q": args["query"], "wrap": 1, **flags}).json()
+    assert found["count"] == count                                # what the preview outlines
+    r = op(client, d, "redact_search", **args)
+    assert r["result"] == {"redacted": count}
+    text = cur_pdf(client, d)[0].get_text()
+    assert not [w for w in gone if w in text] and not [w for w in kept if w not in text]
+
+
+def test_search_across_lines_only_when_asked(client, tmp_path):
+    d = open_doc(client, _wrapped_doc(tmp_path))
+    q = f"/api/docs/{d['id']}/search?q=John+Smith"
+    assert client.get(q).json()["count"] == 0                     # what replace_text would change
+    m = client.get(q + "&wrap=1").json()["matches"]
+    assert [x["text"] for x in m] == ["John Smith"] and len(m[0]["rects"]) == 2
+
+
+@pytest.mark.parametrize("name, args", [
+    ("redact", {"areas": [{"page": 1, "rect": [60, 690, 300, 740]}]}),
+    ("redact_search", {"query": "secretname"}),
+    ("remove_annotations", {})])
+def test_annotations_written_inside_the_page(client, tmp_path, name, args):
+    """/Annots may hold the annotations themselves, not only references to them."""
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name, String
+    text_pdf(tmp_path / "plain.pdf", [["SECRETNAME here"]])
+    src = tmp_path / "inline.pdf"
+    with pikepdf.open(tmp_path / "plain.pdf") as f:
+        f.pages[0].obj.Annots = Array([
+            Dictionary(Type=Name.Annot, Subtype=Name.Text, Rect=Array([72, 700, 92, 725]), Contents=String("NOTESECRET")),
+            Dictionary(Type=Name.Annot, Subtype=Name.Link, Rect=Array([300, 300, 350, 320]),
+                       A=Dictionary(S=Name.URI, URI=String("http://keep.test")))])
+        f.save(src)
+    d = open_doc(client, src)
+    op(client, d, name, **args)
+    out = tmp_path / "out.pdf"
+    assert client.post(f"/api/docs/{d['id']}/save", json={"path": str(out)}).status_code == 200
+    with pikepdf.open(out) as f:
+        raw = b"".join(o.unparse(resolved=True) for o in f.objects)
+    assert b"NOTESECRET" not in raw and b"http://keep.test" in raw
+
+
+@pytest.mark.parametrize("lines, query, count, kept", [
+    (["Name: Ann Lee", "Keep this line", "and this one"], r"Name: [^,]+", 1, ["Keep this line", "and this one"]),
+    (["Total 12", "Keep this line"], r"12\D*", 1, ["Keep this line"]),
+    (["Write to ann@", "example.com today"], r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", 1, ["Write to", "today"])])
+def test_redact_regex_stops_at_the_right_line(client, tmp_path, lines, query, count, kept):
+    d = open_doc(client, text_pdf(tmp_path / "r.pdf", [lines], gap=15))
+    assert op(client, d, "redact_search", query=query, regex=True)["result"] == {"redacted": count}
+    text = cur_pdf(client, d)[0].get_text()
+    assert not [w for w in kept if w not in text] and "Ann Lee" not in text and "example" not in text
+
+
+def test_card_preset_leaves_columns_of_amounts(client, tmp_path):
+    js = (Path(textlayer.__file__).parent / "static" / "js" / "tools.js").read_text("utf-8")
+    preset = re.search(r'"Credit card": String\.raw`(.+?)`', js).group(1)
+    amounts = ["1200", "3400", "5600", "7800", "9900", "1100"]
+    d = open_doc(client, text_pdf(tmp_path / "c.pdf", [amounts, ["Card 4111 1111", "1111 1111 ok"], ["4111-1111-1111-1111"]]))
+    assert op(client, d, "redact_search", query=preset, regex=True)["result"] == {"redacted": 2}
+    pages = [p.get_text() for p in cur_pdf(client, d)]
+    assert pages[0].split() == amounts and pages[1].split() == ["Card", "ok"] and not pages[2].strip()

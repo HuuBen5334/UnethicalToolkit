@@ -10,12 +10,11 @@ const A = {
   host: null,                 // { activeTab(), openPaths(paths), onChatsChanged() }
   open: !!saved.open,
   width: Math.min(Math.max(saved.width || 360, 280), 720),
-  chat: null,                 // { id, title, messages: [{role, content, sources}] }
-  chatFor: new Map(),         // doc id -> chat id (the chat shown for that tab)
+  chat: null,                 // { id, title, messages: [{role, content, sources}] (null: not loaded), abort (while answering) }
+  chatFor: new Map(),         // doc id -> its chat ("" = no PDF)
   shownFor: undefined,        // doc id the sidebar is showing (null = no PDF)
   status: null,
   poll: null,
-  abort: null,
   started: false,
 };
 
@@ -41,10 +40,10 @@ export function initAssistant(host) {
     </form>`;
   $("asCollapse").onclick = () => toggleAssistant(false);
   $("asNew").onclick = () => newChat();
-  $("asForm").onsubmit = (e) => { e.preventDefault(); A.abort ? stop() : send(); };
+  $("asForm").onsubmit = (e) => { e.preventDefault(); A.chat?.abort ? stop() : send(); };
   const ta = $("asText");
   ta.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); A.abort ? null : send(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   ta.addEventListener("input", () => autosize(ta));
   wireResize(side.querySelector(".as-resize"), side);
@@ -71,20 +70,28 @@ export function docChanged() {
   renderAbout();
   if (!A.open || id === A.shownFor) return;
   A.shownFor = id;
-  if (A.abort) return;                         // keep streaming into the chat it belongs to
-  const cid = A.chatFor.get(id ?? "");
-  if (cid) loadChat(cid); else { A.chat = null; renderLog(); }
+  A.chat = A.chatFor.get(id ?? "") || null;
+  renderLog();
+  renderInput();
+  if (A.chat && !A.chat.messages) loadChat(A.chat, id ?? "");
 }
 
 /** Resume a saved chat (from the Start tab): open its PDF if it still exists. */
 export async function resumeChat(c) {
+  let t = null;
   if (c.doc_path) {
-    try { await A.host.openPaths([c.doc_path]); } catch {}
+    try { t = await A.host.openPaths([c.doc_path]); } catch {}
   }
-  const t = A.host.activeTab();
-  A.chatFor.set(t ? t.doc.id : "", c.id);
+  const open = [...A.chatFor.values()].find((x) => x.id === c.id);
+  A.chatFor.set(t ? t.doc.id : "", open || { id: c.id, title: c.title, messages: null });
   A.shownFor = undefined;
   toggleAssistant(true);
+}
+
+/** A saved chat was deleted: stop showing it. */
+export function forgetChat(id) {
+  for (const [key, chat] of A.chatFor) if (chat.id === id) { chat.abort?.abort(); A.chatFor.delete(key); }
+  if (A.chat?.id === id) { A.chat = null; renderLog(); renderInput(); }
 }
 
 // ---- model status ---------------------------------------------------------------------------
@@ -141,38 +148,43 @@ function renderStatus() {
 
 // ---- chats ----------------------------------------------------------------------------------
 function newChat() {
-  if (A.abort) stop();
+  stop();
   const t = A.host.activeTab();
   A.chatFor.delete(t ? t.doc.id : "");
   A.chat = null;
   renderLog();
+  renderInput();
   $("asText").focus();
 }
-async function loadChat(cid) {
+async function loadChat(chat, key) {
   try {
-    const c = await api(`/api/chats/${cid}`);
-    A.chat = { id: c.id, title: c.title, messages: c.messages || [] };
-  } catch { A.chat = null; }
-  renderLog();
+    const c = await api(`/api/chats/${chat.id}`);
+    chat.title = c.title;
+    chat.messages ||= c.messages || [];
+  } catch {
+    if (A.chatFor.get(key) === chat) A.chatFor.delete(key);
+    if (A.chat === chat) A.chat = null;
+  }
+  if (A.chat === chat || !A.chat) renderLog();
 }
 
 async function send() {
   const ta = $("asText"), q = ta.value.trim();
-  if (!q || A.abort) return;
+  if (!q || A.chat?.abort || (A.chat && !A.chat.messages)) return;
   const t = A.host.activeTab();
   const key = t ? t.doc.id : "";
-  if (!A.chat) A.chat = { id: null, title: q, messages: [] };
+  if (!A.chat) A.chatFor.set(key, A.chat = { id: null, title: q, messages: [] });
   const chat = A.chat;
   chat.messages.push({ role: "user", content: q });
   const reply = { role: "assistant", content: "", sources: [], pending: true };
   chat.messages.push(reply);
   ta.value = ""; autosize(ta);
   renderLog();
-  A.abort = new AbortController();
+  chat.abort = new AbortController();
   renderInput();
   try {
     const r = await fetch("/api/assistant/ask", {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: A.abort.signal,
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: chat.abort.signal,
       body: JSON.stringify({ question: q, chat_id: chat.id, doc_id: t ? t.doc.id : null }),
     });
     if (!r.ok) {
@@ -191,9 +203,9 @@ async function send() {
         const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
         if (!line) continue;
         const ev = JSON.parse(line);
-        if (ev.type === "chat") { chat.id = ev.id; chat.title = ev.title; A.chatFor.set(key, ev.id); }
+        if (ev.type === "chat") { chat.id = ev.id; chat.title = ev.title; }
         else if (ev.type === "sources") reply.sources = ev.sources;
-        else if (ev.type === "token") { reply.content += ev.text; renderLast(); }
+        else if (ev.type === "token") { reply.content += ev.text; if (A.chat === chat) renderLast(); }
         else if (ev.type === "error") reply.error = ev.error;
       }
     }
@@ -201,8 +213,8 @@ async function send() {
     if (e.name !== "AbortError") reply.error = e.message || String(e);
   } finally {
     reply.pending = false;
-    A.abort = null;
-    if (!reply.content && reply.error && chat.messages.at(-1) === reply && !chat.id) {
+    chat.abort = null;
+    if (!reply.content && reply.error && !chat.id && A.chat === chat) {
       // Nothing was saved: keep the question in the box to try again.
       chat.messages.splice(-2, 2);
       ta.value = q; autosize(ta);
@@ -213,7 +225,7 @@ async function send() {
     A.host.onChatsChanged?.();
   }
 }
-function stop() { A.abort?.abort(); }
+function stop() { A.chat?.abort?.abort(); }
 
 // ---- rendering ------------------------------------------------------------------------------
 function render() {
@@ -230,8 +242,8 @@ function renderAbout() {
 }
 function renderInput() {
   const b = $("asSend");
-  b.textContent = A.abort ? "Stop" : "Send";
-  b.classList.toggle("primary", !A.abort);
+  b.textContent = A.chat?.abort ? "Stop" : "Send";
+  b.classList.toggle("primary", !A.chat?.abort);
 }
 function renderLog() {
   const log = $("asLog");
