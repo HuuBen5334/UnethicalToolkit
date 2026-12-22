@@ -38,15 +38,16 @@ export default function DownloadForm({ onCreated }: Props) {
 
     const ctrl = new AbortController();
     const timer = setTimeout(async () => {
-      lookedUp.current = trimmed;
+      lookedUp.current = "";
       setLookup({ state: "loading" });
       setQuality(AUTO);
       try {
         const info = await api.formats(trimmed, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        lookedUp.current = trimmed;
         setLookup({ state: "ready", info });
       } catch (err) {
-        if ((err as Error).name === "AbortError") return;
-        lookedUp.current = "";
+        if (ctrl.signal.aborted) return;
         setLookup({ state: "error", message: (err as Error).message });
       }
     }, 600);

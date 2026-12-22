@@ -3,6 +3,9 @@ import { formatBytes, formatTime, type FileInfo } from "../../lib/converter";
 export interface Range {
   start: number | null;
   end: number | null;
+  /** Text typed in a field that isn't a time. */
+  badStart?: string;
+  badEnd?: string;
 }
 
 export function describe(f: FileInfo): string {

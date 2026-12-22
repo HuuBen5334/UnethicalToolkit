@@ -145,11 +145,11 @@ def _source(path: str) -> str:
 
 def file_info(path: str) -> dict:
     info = {"path": path, "name": os.path.basename(path), "size": 0, "token": "", "source": "local",
-            "kind": None, "duration": None, "format": "", "video": None, "audio": None, "error": None}
+            "kind": None, "duration": None, "format": "", "video": None, "audio": None, "error": None, "error_code": None}
     try:
         rp = resolve_input(path)
     except ApiError as e:
-        info["error"] = e.message
+        info["error"], info["error_code"] = e.message, e.code
         return info
     info["path"] = rp
     info["name"] = os.path.basename(rp)
@@ -158,7 +158,7 @@ def file_info(path: str) -> dict:
         info["size"] = os.path.getsize(rp)
         m = probe(rp)
     except ApiError as e:
-        info["error"] = e.message
+        info["error"], info["error_code"] = e.message, e.code
         return info
     except OSError as e:
         info["error"] = f"Can't read the file ({e.strerror})."
