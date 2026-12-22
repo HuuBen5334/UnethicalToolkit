@@ -336,3 +336,42 @@ def test_same_file_key_case():
         assert same_file_key(r"C:\A\B.pdf") == same_file_key(r"c:\a\b.PDF")
     else:
         assert same_file_key("/a/b.pdf") == same_file_key("/a/./b.pdf")
+
+
+@pytest.mark.parametrize("method", ["RC4_128", "AES_128", "AES_256"])
+@pytest.mark.parametrize("user, owner, opened_with", [("user1", "own1", "own1"), ("user1", "own1", "user1"),
+                                                      ("", "own1", None), ("usér", "ownér", "ownér")])
+def test_save_keeps_both_passwords(client, tmp_path, method, user, owner, opened_with):
+    src = tmp_path / "p.pdf"
+    doc = pymupdf.open()
+    for _ in range(2):
+        doc.new_page().insert_text((72, 72), "hello")
+    doc.save(src, encryption=getattr(pymupdf, f"PDF_ENCRYPT_{method}"), user_pw=user, owner_pw=owner,
+             permissions=pymupdf.PDF_PERM_ACCESSIBILITY | pymupdf.PDF_PERM_COPY)
+    with pymupdf.open(src) as x:
+        x.authenticate(user)
+        before = x.permissions, x.metadata["encryption"]
+    d = open_doc(client, src, **({"password": opened_with} if opened_with else {}))
+    op(client, d, "delete", pages=[2])
+    r = client.post(f"/api/docs/{d['id']}/save", json={})
+    assert r.status_code == 200, r.text
+    with pymupdf.open(src) as x:
+        assert bool(x.needs_pass) == bool(user)
+        assert x.authenticate(user) == 2 and x.page_count == 1
+        assert (x.permissions, x.metadata["encryption"]) == before
+    with pymupdf.open(src) as x:
+        assert x.authenticate(owner) == 4 and x[0].get_text().strip() == "hello"
+    assert not list(tmp_path.glob(".p.pdf*"))
+
+
+def test_needless_password_does_not_break_save(client, tmp_path):
+    src = tmp_path / "perm.pdf"
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Open to all")
+    doc.save(src, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="", owner_pw="own")
+    d = open_doc(client, src, password="not needed")
+    op(client, d, "rotate", pages=[1], angle=90)
+    r = client.post(f"/api/docs/{d['id']}/save", json={"path": str(tmp_path / "perm2.pdf")})
+    assert r.status_code == 200, r.text
+    out = pymupdf.open(tmp_path / "perm2.pdf")
+    assert not out.needs_pass and out.authenticate("own") & 4

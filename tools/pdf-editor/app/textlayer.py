@@ -1,9 +1,9 @@
 """Reading text with positions, searching it (regex/case/whole word), and removing
 exactly chosen glyphs.
 
-Search works on characters (not words), so a match can be any run within a line,
-and its rectangle covers only the matched glyphs. Ligatures are expanded so "fi"
-finds "ﬁ".
+Search works on characters (not words), so a match can be any run within a line
+(or, with find_wrapped, over several), and its rectangles cover only the matched
+glyphs. Ligatures are expanded so "fi" finds "ﬁ".
 """
 from __future__ import annotations
 
@@ -97,22 +97,107 @@ def find_matches(page: pymupdf.Page, rx: re.Pattern, limit: int = MAX_MATCHES) -
         return []
     out = []
     for line, chars in char_lines(tp):
-        text = "".join(c[0] for c in chars)
-        for m in rx.finditer(text):
-            s, e = m.span()
-            if e <= s:
-                continue
-            seg = chars[s:e]
-            vis = [c for c in seg if not c[0].isspace()] or seg
-            r = pymupdf.Rect()
-            for c in vis:
-                r |= pymupdf.Rect(c[1])
-            if r.is_empty:
-                continue
-            out.append(Match(m, seg, r, tuple(line["dir"]), chars, s, e))
+        for m in _line_matches(line, chars, rx):
+            out.append(m)
             if len(out) >= limit:
                 return out
     return out
+
+
+def _piece(m: re.Match, line: dict, chars: list, s: int, e: int) -> Match | None:
+    seg = chars[s:e]
+    r = pymupdf.Rect()
+    for c in [c for c in seg if not c[0].isspace()] or seg:
+        r |= pymupdf.Rect(c[1])
+    return None if r.is_empty else Match(m, seg, r, tuple(line["dir"]), chars, s, e)
+
+
+def _line_matches(line: dict, chars: list, rx: re.Pattern) -> list[Match]:
+    found = [_piece(m, line, chars, *m.span()) for m in rx.finditer("".join(c[0] for c in chars)) if m.end() > m.start()]
+    return [m for m in found if m]
+
+
+# What a line break may stand for besides a space: nothing after a hyphen ("AB-|12") or
+# beside an @, or nothing, hyphen included, inside a word ("confi-|dential").
+_BREAKS = (re.compile(r"(?<=[-\u2010\u00ad@])\n|\n(?=@)"), re.compile(r"(?<=[^\W\d_])[-\u2010\u00ad]\n(?=[^\W\d_])"))
+_TOKEN = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|.", re.S)
+
+
+def _wrap_query(rx: re.Pattern) -> re.Pattern:
+    """`rx` with its spaces matching a line break too, and "anything but" no line break."""
+    def widen(t: re.Match) -> str:
+        tok = t.group()
+        if tok in (" ", "\\ "):
+            return r"[ \n]"
+        if tok in (r"\D", r"\W"):
+            return rf"(?:(?!\n){tok})"
+        if tok.startswith("[^"):
+            return rf"(?:(?!\n){tok})"
+        if tok[0] == "[" and tok[1] not in "^]" and re.search(r" (?!-[^\]])", tok):
+            return r"[\n" + tok[1:]
+        return tok
+    try:
+        return re.compile(_TOKEN.sub(widen, rx.pattern), rx.flags)
+    except re.error:
+        return rx
+
+
+def _joined(items: list, cut: re.Pattern | None) -> tuple[str, list] | None:
+    """The text of `items` [(character, place)] without what `cut` matches, and the places left."""
+    text = "".join(c for c, _ in items)
+    if cut is None:
+        return text, items
+    out, kept, at = [], [], 0
+    for m in cut.finditer(text):
+        out.append(text[at:m.start()])
+        kept += items[at:m.start()]
+        at = m.end()
+    return ("".join(out) + text[at:], kept + items[at:]) if at else None
+
+
+def find_wrapped(page: pymupdf.Page, rx: re.Pattern, limit: int = MAX_MATCHES) -> list[tuple[str, list[Match]]]:
+    """Like find_matches, but a match may run on over following lines.
+    Returns [(text, one Match per line it touches)] in reading order."""
+    tp = page.get_textpage(flags=FLAGS)
+    wrapped = _wrap_query(rx)
+    plain = re.sub(r"[^\S\n]*\n\s*", "\n", tp.extractText())
+    if not rx.search(tp.extractText()) and not any(wrapped.search(t) for t in (plain, *(b.sub("", plain) for b in _BREAKS))):
+        return []
+    lines = list(char_lines(tp))
+    groups, last = [], None                     # runs of lines in one direction: [(character, (line, index))]
+    for i, (line, chars) in enumerate(lines):
+        ink = [k for k, c in enumerate(chars) if not c[0].isspace()]
+        if not ink:
+            continue
+        if line["dir"] != last:
+            groups.append([])
+            last = line["dir"]
+        elif groups[-1]:
+            groups[-1].append(("\n", None))
+        groups[-1] += [(chars[k][0], (i, k)) for k in range(ink[0], ink[-1] + 1)]
+    found = {}                                  # (first place, last place) -> (text, pieces)
+
+    def covered(a, b) -> bool:
+        return any(x <= a and b <= y for x, y in found)
+
+    for items in groups:
+        for cut in (None, *_BREAKS):
+            joined = _joined(items, cut)
+            for m in wrapped.finditer(joined[0]) if joined else ():
+                at = [p for _, p in joined[1][m.start():m.end()] if p]
+                if not at or at[0][0] == at[-1][0] or covered(at[0], at[-1]):
+                    continue
+                pieces = []
+                for i in range(at[0][0], at[-1][0] + 1):
+                    line, chars = lines[i]
+                    pieces.append(_piece(m, line, chars, at[0][1] if i == at[0][0] else 0,
+                                         at[-1][1] + 1 if i == at[-1][0] else len(chars)))
+                found[at[0], at[-1]] = (" ".join(m.group().split()), [p for p in pieces if p])
+    for i, (line, chars) in enumerate(lines):
+        for m in _line_matches(line, chars, rx):
+            if not covered((i, m.s), (i, m.e - 1)):
+                found[(i, m.s), (i, m.e - 1)] = (m.m.group(), [m])
+    return [found[k] for k in sorted(found)][:limit]
 
 
 # ---- removing glyphs ---------------------------------------------------------------

@@ -80,7 +80,8 @@ Requirements: Python 3.12 (Workbench installs it with uv), macOS 14+ or Windows 
 - **Save** writes a temp file beside the target and renames it over (atomic). An unchanged
   document writes its original bytes; documents with signatures are copied as-is (keeps
   pdf.js incremental updates); otherwise a clean rewrite (`garbage=3`, deflate, object
-  streams), AES-256-encrypted when `set_security` is active.
+  streams), AES-256-encrypted when `set_security` is active, or with the opened file's own
+  encryption (same passwords and permissions) when it was protected.
 - **Worker processes.** PyMuPDF is single-threaded and holds the GIL, so ops, search and
   conversions run in a spawn-based process pool: the server stays responsive and several
   documents can be processed at once. Thumbnails and per-page text are quick and run
@@ -113,7 +114,8 @@ The OCR test is skipped without Tesseract; tests needing Arial skip where it isn
   characters, so edits then use an installed copy of the font or the closest standard style.
 - New text is appended to the page's content stream, so text extraction (and copy/paste of a
   whole page) lists it after the rest of the page; positions are correct.
-- `replace_text` and search match within one line; Type3 fonts are never reused.
+- `replace_text` matches within one line. `redact_search` also matches over line breaks (a space, a
+  hyphen or an @ at the break), but not from one page to the next, and not a word broken without a hyphen. Type3 fonts are never reused.
 - Partially covered vector paths are painted over by redaction, not removed.
 
 ## Licences

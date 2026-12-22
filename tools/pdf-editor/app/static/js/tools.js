@@ -365,7 +365,7 @@ export const TOOLS = {
       Email: String.raw`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`,
       Phone: String.raw`(?:\+?\d{1,2}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}`,
       SSN: String.raw`\b\d{3}-\d{2}-\d{4}\b`,
-      "Credit card": String.raw`\b(?:\d[ -]?){12,18}\d\b`,
+      "Credit card": String.raw`\b(?!(?:\d+\n){2})(?:\d[ -]?){12,18}\d\b`,
       Dates: String.raw`\b(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,2},? \d{4})\b`,
     };
     const presetRow = h("div.row", Object.entries(PRESETS).map(([k, v]) => h("button.small", { onclick: () => { q.input.value = v; regex.input.checked = true; cs.input.checked = false; whole.input.checked = false; } }, k)));
@@ -375,7 +375,7 @@ export const TOOLS = {
     mode.draw = false;
     const preview = async () => {
       if (!q.get()) throw new Error("Enter what to search for");
-      const r = await search(ctx, q.get(), regex.get(), cs.get(), whole.get(), pages.get());
+      const r = await search(ctx, q.get(), regex.get(), cs.get(), whole.get(), pages.get(), true);
       out.set(r.count ? `${r.count} match${r.count === 1 ? "" : "es"} on page${r.pages.length === 1 ? "" : "s"} ${describePages(r.pages)} (outlined in red)` : "No matches");
       if (ctx.modeName() !== "redact") ctx.startMode(mode, { label: "Search & Redact", hint: "Preview of matches", onExit: () => {} });
       mode.setItems(ctx.overlay(), r.matches.flatMap((m) => m.rects.map((rect) => ({ page: m.page, rect, cls: "redact preview", preview: true }))));
@@ -383,7 +383,8 @@ export const TOOLS = {
       return r;
     };
     panel.open({ title: "Search & Redact", onClose: () => ctx.stopMode("redact"), body: [q, h("div.fld", h("div.lab", "Presets"), presetRow), regex, cs, whole, pages, fill, out,
-      F.warn(keyLabel("Redaction permanently removes the matching text (and anything under it). You can undo (⌘Z) until you save."))],
+      F.warn(keyLabel("Redaction permanently removes the matching text (and anything under it). You can undo (⌘Z) until you save.")),
+      F.note("Text split over lines is found too, unless a word breaks without a hyphen. Text split over two pages, or inside pictures, is not found: check the preview.")],
       buttons: [{ label: "Preview", onclick: apply(ctx, preview, { keepOpen: true }) },
         { label: "Redact All", danger: true, onclick: apply(ctx, async () => {
           const r = await preview();
@@ -529,9 +530,10 @@ export const TOOLS = {
   },
 };
 
-async function search(ctx, q, regex, cs, whole, pages) {
+/** `wrap`: matches may run over line breaks. */
+async function search(ctx, q, regex, cs, whole, pages, wrap = false) {
   const d = ctx.doc();
-  const r = await api(`/api/docs/${d.id}/search?` + new URLSearchParams({ q, regex: regex ? 1 : 0, case: cs ? 1 : 0, whole: whole ? 1 : 0 }));
+  const r = await api(`/api/docs/${d.id}/search?` + new URLSearchParams({ q, regex: regex ? 1 : 0, case: cs ? 1 : 0, whole: whole ? 1 : 0, wrap: wrap ? 1 : 0 }));
   const keep = pages ? new Set(pages) : null;
   const matches = (r.matches || []).filter((m) => !keep || keep.has(m.page));
   return { count: keep ? matches.length : r.count, matches, pages: [...new Set(matches.map((m) => m.page))].sort((a, b) => a - b) };
