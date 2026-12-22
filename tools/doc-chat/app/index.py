@@ -337,7 +337,9 @@ class Index:
             if result == "unavailable":
                 self.progress = {"state": "error", "error": SYNC_STOPPED}
             else:
-                self.progress = {"state": "idle", "finished_at": time.time(), "indexed": len(todo)}
+                with self._sync_lock:   # not done while another sync is waiting
+                    self.progress = ({"state": "scanning", "done": 0, "total": 0} if self._sync_again else
+                                     {"state": "idle", "finished_at": time.time(), "indexed": len(todo)})
         except Exception as e:
             self.progress = {"state": "error", "error": str(e)}
 

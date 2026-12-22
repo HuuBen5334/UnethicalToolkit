@@ -104,6 +104,19 @@ def test_folder_source(client, tmp_path):
     post(client, "/api/reindex", {}, expect=400)
 
 
+def test_status_is_never_done_with_older_counts(client, monkeypatch):
+    from app.main import index
+    real = index.sources_summary
+
+    def finishes_meanwhile():
+        counts = real()
+        index.progress = {"state": "idle", "finished_at": time.time(), "indexed": 1}
+        return counts
+    monkeypatch.setattr(index, "progress", {"state": "indexing", "done": 0, "total": 1, "current": None})
+    monkeypatch.setattr(index, "sources_summary", finishes_meanwhile)
+    assert client.get("/api/status").json()["progress"]["state"] == "indexing"
+
+
 def test_upload_copy_and_remove(client):
     data = (SAMPLES / "Lisbon-trip.md").read_bytes()
     r = client.post("/api/upload", content=data,

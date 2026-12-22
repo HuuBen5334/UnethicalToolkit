@@ -351,6 +351,19 @@ def test_a_folder_added_during_a_sync_is_indexed_after_it(idx, docs, tmp_path, m
     assert idx.has_file(path) and idx.progress["state"] == "idle"
 
 
+def test_not_done_while_another_sync_is_waiting(idx, docs, monkeypatch):
+    idx.add_source(write(docs / "a.md", "alpha", 1), "file")
+    real, after = idx.sync, []
+
+    def sync():
+        real()
+        after.append(idx.progress["state"])
+    monkeypatch.setattr(idx, "sync", sync)
+    during_embedding(monkeypatch, idx.sync_in_background)
+    run_background_syncs(idx.sync_in_background)
+    assert after == ["scanning", "idle"]
+
+
 def test_one_sync_at_a_time(idx, monkeypatch):
     go, lock, running, most, runs = threading.Event(), threading.Lock(), [], [], []
 

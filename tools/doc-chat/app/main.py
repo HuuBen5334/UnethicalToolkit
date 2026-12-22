@@ -110,12 +110,13 @@ def shutdown(request: Request) -> dict:
 
 @app.get("/api/status")
 def status() -> dict:
+    progress = index.progress   # read first, so "idle" never comes with counts from before it
     return {
         "native_picker": NATIVE_PICKER,
         "ollama": ollama.status(),
         "sources": index.sources_summary(),
         "index": index.stats(),
-        "progress": index.progress,
+        "progress": progress,
     }
 
 
